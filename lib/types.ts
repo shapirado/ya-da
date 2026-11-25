@@ -76,3 +76,37 @@ export type PaymentLog = {
   morning_document_url: string | null;
   allocations: { child_activity_id: number; amount: number }[] | null;
 };
+
+/** What a receipt row in morning_log keeps about the payment (the scanner's duplicate checks read it). */
+export type LogPayment = {
+  paid_at: string | null;
+  raw_name: string | null;
+  amount: number;
+  method: string;
+  note: string | null;
+  reference: string | null;
+  allocations: { child_activity_id: number; amount: number }[];
+};
+
+/** One Morning write (morning_log): create client, update client, create receipt — ok or failed. */
+export type MorningLogRow = {
+  id: number;
+  created_at: string;
+  action: 'create_client' | 'update_client' | 'create_receipt';
+  method: 'POST' | 'PUT';
+  path: string;
+  ok: boolean;
+  status: number | null;
+  error: string | null;
+  duration_ms: number | null;
+  source: string | null;
+  payer_id: string | null;
+  child_id: string | null;
+  summary: string | null;
+  payment: LogPayment | null;
+  document_id: string | null;
+  document_number: string | null;
+  document_url: string | null;
+  request: unknown;
+  response: unknown;
+};
