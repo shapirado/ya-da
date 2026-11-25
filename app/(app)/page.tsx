@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { loadModel, loadRecentPayments } from '@/lib/data';
+import { loadModel, loadMorningLog } from '@/lib/data';
 import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps } from '@/lib/billing';
-import { fmtDate, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
+import { fmtDate, fmtDateTime, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
+import type { MorningLogRow } from '@/lib/types';
 import { Dot, GenderIcon, Method, MethodIcon, PageHeader, PlusIcon, StatusChip, WhatsAppIcon, iconBtn } from '@/components/ui';
 import { MobileMenu } from '@/components/MobileMenu';
 import { Sheet } from '@/components/Sheet';
@@ -10,7 +11,8 @@ import { checkAccess } from '@/lib/auth';
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ g?: string; c?: string }> }) {
   const sp = await searchParams;
-  const [m, recent, access] = await Promise.all([loadModel(), loadRecentPayments(6), checkAccess()]);
+  const [m, log, access] = await Promise.all([loadModel(), loadMorningLog(8), checkAccess()]);
+  const receipts = log.filter((r) => r.action === 'create_receipt' && r.ok);
   const mp = maps(m);
   const thisMonth = monthStart(m.today);
   const charges = allCharges(m);
@@ -125,7 +127,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <Kpi label={`נגבה ב${monthName(m.today)}`} value={fmtMoney(collected)} sub={`${monthCharges.filter((c) => c.status === 'paid').length} מתוך ${monthCharges.length} חיובי חוג`} tone="text-ok" />
         <Kpi label="חוב פתוח" value={fmtMoney(openTotal)} sub={`${debts.length} משפחות · ${openCount} חיובים`} tone="text-bad" />
         <Kpi label="ילדים פעילים" value={String(activeKids)} sub={`${m.groups.length} קבוצות חוג`} tone="text-muted" />
-        <Kpi label="קבלות אחרונות" value={String(recent.length)} sub={recent[0] ? `אחרונה ${fmtDate(recent[0].created_at.slice(0, 10))}` : 'עוד לא הפקתי'} tone="text-muted" />
+        <Kpi label="קבלות אחרונות" value={String(receipts.length)} sub={receipts[0] ? `אחרונה ${fmtDate(receipts[0].created_at.slice(0, 10))}` : 'עוד לא הפקתי'} tone="text-muted" />
       </section>
 
       <div className="flex flex-wrap gap-4 items-start">
@@ -208,36 +210,49 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       <section aria-labelledby="recent-h" className="card flex flex-col gap-3">
         <div className="flex justify-between items-center gap-2 flex-wrap">
-          <h2 id="recent-h" className="m-0 text-[17px] md:text-[19px]">תשלומים אחרונים</h2>
+          <h2 id="recent-h" className="m-0 text-[17px] md:text-[19px]">פעולות ב-Morning</h2>
           <Link href="/payments" className="text-sm">לכל התשלומים</Link>
         </div>
         <ul className="md:hidden list-none m-0 p-0 flex flex-col">
-          {recent.map((r) => (
-            <li key={r.id} className="flex items-center gap-2.5 py-2 border-b border-[#EEEFF3]">
-              <MethodIcon method={r.method} size={28} />
-              <span className="flex-1 min-w-0 flex flex-col">
-                <span className="font-medium text-sm">{(r.payer_id && mp.payers.get(r.payer_id)?.name) || r.raw_name}</span>
-                <span className="text-xs text-muted">{fmtDate(r.paid_at || r.created_at.slice(0, 10))}{r.morning_document_number ? <> · {r.morning_document_url ? <a href={r.morning_document_url} target="_blank" rel="noopener">קבלה {r.morning_document_number}</a> : `קבלה ${r.morning_document_number}`}</> : ''}</span>
-              </span>
-              <b className="text-sm">{fmtMoney(r.amount)}</b>
-            </li>
-          ))}
-          {!recent.length && <li className="text-muted text-sm py-2">עוד לא הפקתי קבלות דרך המערכת</li>}
+          {log.map((r) => {
+            const who = (r.payer_id && mp.payers.get(r.payer_id)?.name) || r.summary || '—';
+            return (
+              <li key={r.id} className="flex items-center gap-2.5 py-2 border-b border-[#EEEFF3]">
+                {r.action === 'create_receipt' && r.payment ? <MethodIcon method={r.payment.method} size={28} /> : <span className="w-7 flex-none" aria-hidden />}
+                <span className="flex-1 min-w-0 flex flex-col">
+                  <span className="font-medium text-sm truncate">{who}</span>
+                  <span className="text-xs text-muted">{ACTION_LABEL[r.action]} · {fmtDateTime(r.created_at)}{r.action !== 'create_receipt' && r.summary && r.summary !== who ? ` · ${r.summary}` : ''}</span>
+                </span>
+                <span className="flex flex-col items-end gap-0.5 flex-none">
+                  {r.action === 'create_receipt' && r.payment && <b className="text-sm">{fmtMoney(r.payment.amount)}</b>}
+                  <LogResult r={r} />
+                </span>
+              </li>
+            );
+          })}
+          {!log.length && <li className="text-muted text-sm py-2">עוד לא היו פעולות ב-Morning</li>}
         </ul>
         <div className="hidden md:block overflow-x-auto">
-          <table className="w-full min-w-[640px] border-collapse text-[15px]">
-            <thead><tr><th className="th">תאריך</th><th className="th">משלם/ת</th><th className="th">אמצעי</th><th className="th">סכום</th><th className="th">קבלה ב-Morning</th></tr></thead>
+          <table className="w-full min-w-[720px] border-collapse text-[15px]">
+            <thead><tr><th className="th">מתי</th><th className="th">פעולה</th><th className="th">לקוח/ה</th><th className="th">פרטים</th><th className="th">תוצאה</th></tr></thead>
             <tbody>
-              {recent.map((r) => (
-                <tr key={r.id}>
-                  <td className="td text-muted">{fmtDate(r.paid_at || r.created_at.slice(0, 10))}</td>
-                  <td className="td font-medium">{(r.payer_id && mp.payers.get(r.payer_id)?.name) || r.raw_name}</td>
-                  <td className="td"><Method method={r.method} /></td>
-                  <td className="td font-semibold">{fmtMoney(r.amount)}</td>
-                  <td className="td">{r.morning_document_url ? <a href={r.morning_document_url} target="_blank" rel="noopener" className="chip bg-ok-soft text-ok no-underline">קבלה {r.morning_document_number}</a> : <span className="chip bg-ok-soft text-ok">קבלה {r.morning_document_number || ''}</span>}</td>
-                </tr>
-              ))}
-              {!recent.length && <tr><td className="td text-muted" colSpan={5}>עוד לא הפקתי קבלות דרך המערכת</td></tr>}
+              {log.map((r) => {
+                const who = (r.payer_id && mp.payers.get(r.payer_id)?.name) || r.summary || '—';
+                return (
+                  <tr key={r.id}>
+                    <td className="td text-muted whitespace-nowrap">{fmtDateTime(r.created_at)}</td>
+                    <td className="td">{ACTION_LABEL[r.action]}</td>
+                    <td className="td font-medium">{who}</td>
+                    <td className="td">
+                      {r.action === 'create_receipt' && r.payment
+                        ? <span className="inline-flex items-center gap-2"><b>{fmtMoney(r.payment.amount)}</b><Method method={r.payment.method} /></span>
+                        : <span className="text-muted text-sm">{r.summary && r.summary !== who ? r.summary : ''}</span>}
+                    </td>
+                    <td className="td"><LogResult r={r} /></td>
+                  </tr>
+                );
+              })}
+              {!log.length && <tr><td className="td text-muted" colSpan={5}>עוד לא היו פעולות ב-Morning</td></tr>}
             </tbody>
           </table>
         </div>
@@ -254,4 +269,15 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub: s
       <span className={`text-xs md:text-[13px] ${tone}`}>{sub}</span>
     </div>
   );
+}
+
+const ACTION_LABEL: Record<MorningLogRow['action'], string> = { create_receipt: 'קבלה', create_client: 'לקוח/ה חדש/ה', update_client: 'עדכון לקוח/ה' };
+
+/** The result of one Morning write: the receipt link, a check, or "נכשל" with Morning's error on hover. */
+function LogResult({ r }: { r: MorningLogRow }) {
+  if (!r.ok) return <span className="chip bg-bad-soft text-bad" title={r.error || ''}>נכשל</span>;
+  if (r.action !== 'create_receipt') return <span className="chip bg-ok-soft text-ok" aria-label="בוצע">✓</span>;
+  return r.document_url
+    ? <a href={r.document_url} target="_blank" rel="noopener" className="chip bg-ok-soft text-ok no-underline">קבלה {r.document_number}</a>
+    : <span className="chip bg-ok-soft text-ok">קבלה {r.document_number || ''}</span>;
 }

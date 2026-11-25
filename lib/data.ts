@@ -5,7 +5,8 @@ import { db, fetchAll } from './supabase.ts';
 import { todayISO } from './dates.ts';
 import { normName } from './matching.ts';
 import type { Model } from './billing.ts';
-import type { Activity, Alias, Child, ChildActivity, ClassGroup, Payer, PaymentLog, Settings } from './types.ts';
+import type { Activity, Alias, Child, ChildActivity, ClassGroup, MorningLogRow, Payer, PaymentLog, Settings } from './types.ts';
+import { toPaymentLog } from './morningLog.ts';
 
 // temp_parents has Hebrew column names (the Morning customer export).
 export const P_PHONE = 'phone';
@@ -77,19 +78,28 @@ export async function removeAlias(payerId: string, name: string): Promise<string
   return (await db().from('payer_name_aliases').update({ raw_name: left }).eq('morning_customer_id', payerId)).error?.message ?? null;
 }
 
-/** Every logged payment — the scanner's duplicate check reads these. Empty when the table isn't there. */
+/** Every receipt issued (morning_log, ok) as a payment — the scanner's duplicate check reads these. Empty when the table isn't there. */
 export async function loadPaymentLog(): Promise<PaymentLog[]> {
   try {
-    return await fetchAll<PaymentLog>('payment_log');
+    const rows = await fetchAll<MorningLogRow>('morning_log', '*', (q) => q.eq('action', 'create_receipt').eq('ok', true));
+    return rows.map(toPaymentLog);
   } catch {
     return [];
   }
 }
 
+/** The latest receipts issued, newest first. */
 export async function loadRecentPayments(limit = 8): Promise<PaymentLog[]> {
-  const { data, error } = await db().from('payment_log').select('*').order('created_at', { ascending: false }).limit(limit);
-  if (error) return []; // migration not applied yet
-  return (data || []) as PaymentLog[];
+  const { data, error } = await db().from('morning_log').select('*').eq('action', 'create_receipt').eq('ok', true).order('created_at', { ascending: false }).limit(limit);
+  if (error) return []; // table not created yet
+  return ((data || []) as MorningLogRow[]).map(toPaymentLog);
+}
+
+/** The latest Morning writes of any kind, ok and failed, newest first (dashboard). */
+export async function loadMorningLog(limit = 8): Promise<MorningLogRow[]> {
+  const { data, error } = await db().from('morning_log').select('*').order('created_at', { ascending: false }).limit(limit);
+  if (error) return []; // table not created yet
+  return (data || []) as MorningLogRow[];
 }
 
 export async function loadReminderLog(sinceISO: string): Promise<Map<string, string>> {
