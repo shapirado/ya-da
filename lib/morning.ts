@@ -3,6 +3,10 @@
 
 import type { PaymentMethod } from './types.ts';
 import { MORNING_LABELS } from './flags.ts';
+import { db } from './supabase.ts';
+import { logRow, type MorningAction, type WriteCtx } from './morningLog.ts';
+
+export type { WriteCtx } from './morningLog.ts';
 
 // One connection, always the production account. Keys: MORNING_API_KEY_ID / MORNING_API_SECRET.
 const BASE = 'https://api.greeninvoice.co.il/api/v1';
@@ -44,8 +48,8 @@ async function token(): Promise<string> {
   return tok;
 }
 
+/** POST for reads (searches). Writes go through `write`, which logs them. */
 async function call<T>(path: string, payload: unknown): Promise<T> {
-  console.log(`[morning debug] POST ${BASE}${path}:`, JSON.stringify(payload, null, 2));
   const res = await fetch(`${BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
@@ -53,9 +57,44 @@ async function call<T>(path: string, payload: unknown): Promise<T> {
     cache: 'no-store',
   });
   const body = await res.json().catch(() => ({}));
-  console.log(`[morning debug] ${path} → ${res.status}:`, JSON.stringify(body).slice(0, 800));
   if (!res.ok) throw new Error(`Morning ${path}: ${body.errorMessage || res.status}`);
   return body as T;
+}
+
+/**
+ * A Morning write. Every call — ok, refused or no answer — leaves one morning_log row (best effort: a failed
+ * insert only prints `[morning log] not saved`, it never fails the write). Throws like `call` does.
+ */
+async function write<T>(action: MorningAction, method: 'POST' | 'PUT', path: string, payload: unknown, ctx?: WriteCtx): Promise<T> {
+  const t0 = Date.now();
+  let status: number | null = null;
+  let body: any = null;
+  let rawText = '';
+  let error: string | null = null;
+  try {
+    const res = await fetch(`${BASE}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
+      body: JSON.stringify(payload),
+      cache: 'no-store',
+    });
+    status = res.status;
+    rawText = await res.text().catch(() => '');
+    try { body = rawText ? JSON.parse(rawText) : null; } catch { body = null; }
+    if (!res.ok) throw new Error(`Morning ${path}: ${body?.errorMessage || res.status}`);
+    return (body ?? {}) as T;
+  } catch (e) {
+    error = status == null ? (e as Error).message : null; // a refused call keeps Morning's own message (logRow)
+    throw e;
+  } finally {
+    try {
+      const row = logRow({ action, method, path, request: payload, status, body, rawText: rawText.slice(0, 4000), error, ms: Date.now() - t0, ctx });
+      const ins = await db().from('morning_log').insert(row);
+      if (ins.error) console.log('[morning log] not saved:', ins.error.message);
+    } catch (e) {
+      console.log('[morning log] not saved:', (e as Error).message);
+    }
+  }
 }
 
 /** Morning labels (morning_labels table) — Morning takes their ids, not names. */
@@ -84,31 +123,28 @@ export function labelIds(labels: string[]): string[] {
 }
 
 /** Creates a customer and returns its id (stored as children.morning_customer_id). Labels are names or ids. */
-export async function createMorningClient(input: { name: string; phone?: string; email?: string; labels?: string[] }): Promise<string> {
-  const body = await call<{ id: string }>('/clients', {
+export async function createMorningClient(input: { name: string; phone?: string; email?: string; labels?: string[] }, ctx?: WriteCtx): Promise<string> {
+  const body = await write<{ id: string }>('create_client', 'POST', '/clients', {
     name: input.name,
     emails: input.email ? [input.email] : [],
     phone: input.phone || undefined,
     mobile: input.phone || undefined,
     country: 'IL',
     ...(MORNING_LABELS && input.labels?.length && labelIds(input.labels).length ? { labels: labelIds(input.labels) } : {}),
-  });
+  }, ctx);
   if (!body.id) throw new Error('Morning לא החזיר מזהה לקוח');
   return body.id;
 }
 
 export type MorningClient = { id: string; name: string; phone: string; mobile: string; emails: string[]; contactPerson: string };
 
-async function rest<T>(method: 'GET' | 'PUT', path: string, payload?: unknown): Promise<T> {
-  if (payload !== undefined) console.log(`[morning debug] ${method} ${BASE}${path}:`, JSON.stringify(payload));
+/** GET (reads). */
+async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    method,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
-    body: payload !== undefined ? JSON.stringify(payload) : undefined,
     cache: 'no-store',
   });
   const body = await res.json().catch(() => ({}));
-  if (method !== 'GET') console.log(`[morning debug] ${method} ${path} → ${res.status}:`, JSON.stringify(body).slice(0, 800));
   if (!res.ok) throw new Error(`Morning ${path}: ${body.errorMessage || res.status}`);
   return body as T;
 }
@@ -118,7 +154,7 @@ async function rest<T>(method: 'GET' | 'PUT', path: string, payload?: unknown): 
  * customer's contact has `contactPerson`, `mobile` and `emails[1]`.
  */
 export async function getMorningClient(id: string): Promise<MorningClient> {
-  const c = await rest<any>('GET', `/clients/${id}`);
+  const c = await get<any>(`/clients/${id}`);
   return {
     id: String(c.id || id),
     name: c.name || '',
@@ -130,8 +166,8 @@ export async function getMorningClient(id: string): Promise<MorningClient> {
 }
 
 /** PUT /clients/{id} — only the fields sent are changed. */
-export async function updateMorningClient(id: string, patch: { phone?: string; mobile?: string; emails?: string[]; contactPerson?: string }): Promise<void> {
-  await rest('PUT', `/clients/${id}`, patch);
+export async function updateMorningClient(id: string, patch: { phone?: string; mobile?: string; emails?: string[]; contactPerson?: string }, ctx?: WriteCtx): Promise<void> {
+  await write('update_client', 'PUT', `/clients/${id}`, patch, { ...ctx, source: ctx?.source || 'unknown', payerId: ctx?.payerId ?? id });
 }
 
 export type ReceiptRef = { number: string | null; url: string | null };
@@ -214,9 +250,9 @@ export async function createReceipt(input: {
   amount: number;
   lines: IncomeLine[];
   remarks?: string;
-}): Promise<MorningDocument> {
+}, ctx?: WriteCtx): Promise<MorningDocument> {
   const type = Number(process.env.MORNING_DOC_TYPE || 320);
-  const body = await call<any>('/documents', {
+  const body = await write<any>('create_receipt', 'POST', '/documents', {
     type,
     date: input.date,
     lang: 'he',
@@ -235,7 +271,7 @@ export async function createReceipt(input: {
     })),
     payment: [paymentRow(input.method, input.amount, input.date)],
     remarks: input.remarks,
-  });
+  }, { ...ctx, source: ctx?.source || 'unknown', payerId: ctx?.payerId ?? input.clientId });
   return {
     id: String(body.id),
     number: body.number != null ? String(body.number) : null,

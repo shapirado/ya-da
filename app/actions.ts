@@ -240,7 +240,7 @@ export async function createChild(fd: FormData) {
         id = await createMorningClient({
           name, phone: s(fd, `${prefix}_phone`), email: s(fd, `${prefix}_email`),
           labels: [...autoLabels, ...fd.getAll(`${prefix}_labels`).map(String)],
-        });
+        }, { source: 'new_child', summary: name });
       } catch (e) {
         fail(back, `${who}: לא הצלחתי לפתוח לקוח ב-Morning — ${e instanceof Error ? e.message : 'שגיאה'}`);
       }
@@ -288,14 +288,14 @@ export async function createChild(fd: FormData) {
                 return { description: `${c.label} · ${[first, family].filter(Boolean).join(' ')}`, price: a.amount, itemId: c.morningItemId };
               })
             : [{ description: `דמי הרשמה · ${first}`, price: paidAmount }],
+        }, {
+          source: 'new_child', payerId,
+          payment: {
+            paid_at: date || null, raw_name: s(fd, 'payer_name') || null, amount: paidAmount, method, note: `דמי הרשמה · ${first}`, reference: null,
+            allocations: allocations.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
+          },
         });
         docRef = doc.id; // Morning document id (uuid)
-        await db().from('payment_log').insert({
-          paid_at: date, payer_id: payerId, raw_name: s(fd, 'payer_name') || null,
-          amount: paidAmount, method, note: `דמי הרשמה · ${first}`,
-          morning_document_id: doc.id, morning_document_number: doc.number, morning_document_url: doc.url,
-          allocations: allocations.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
-        });
         payMsg = ` והפקתי קבלה ${doc.number || ''}`;
       } catch (e) {
         payMsg = ` (רשמתי את התשלום אבל הקבלה ב-Morning נכשלה: ${(e as Error).message})`;
@@ -374,7 +374,7 @@ async function saveDetails(id: string, fd: FormData, back: string): Promise<{ no
     if (phone === shown && email === (c.emails[0] || '')) return c;
     const emails = [email, ...c.emails.slice(1)].filter(Boolean).slice(0, 5);
     try {
-      await updateMorningClient(pid, { phone, emails });
+      await updateMorningClient(pid, { phone, emails }, { source: 'child_page', childId: id, payerId: pid, summary: 'טלפון ואימייל' });
     } catch (e) { warnings.push(`לא עדכנתי את ${c.name || who} ב-Morning: ${err(e)}`); return c; }
     await aliasRow(pid, { [P_PHONE]: phone || null, [P_EMAILS]: email || null });
     notes.push(`עדכנתי את ${c.name || who} ב-Morning`);
@@ -390,7 +390,7 @@ async function saveDetails(id: string, fd: FormData, back: string): Promise<{ no
   if (payer1 && c1 && s(fd, 'contact_remove') === '1' && c1.contactPerson) {
     const old = c1.contactPerson;
     try {
-      await updateMorningClient(payer1, { contactPerson: '', mobile: '', emails: [c1.emails[0], ...c1.emails.slice(2)].filter(Boolean) });
+      await updateMorningClient(payer1, { contactPerson: '', mobile: '', emails: [c1.emails[0], ...c1.emails.slice(2)].filter(Boolean) }, { source: 'child_page', childId: id, payerId: payer1, summary: `הסרת איש/אשת קשר: ${old}` });
       const e = await removeAlias(payer1, old);
       if (e) warnings.push(e);
       notes.push(`הסרתי את ${old} מאנשי הקשר של ${c1.name}`);
@@ -408,7 +408,7 @@ async function saveDetails(id: string, fd: FormData, back: string): Promise<{ no
     const emails = [c1.emails[0] || '', email2, ...c1.emails.slice(added ? 1 : 2)].filter(Boolean).slice(0, 5);
     if (!added && name2 === c1.contactPerson && phone2 === c1.mobile && email2 === (c1.emails[1] || '')) return;
     try {
-      await updateMorningClient(payer1, { contactPerson: name2, mobile: phone2, emails });
+      await updateMorningClient(payer1, { contactPerson: name2, mobile: phone2, emails }, { source: 'child_page', childId: id, payerId: payer1, summary: `איש/אשת קשר: ${name2}` });
     } catch (e) { warnings.push(`לא שמרתי את איש/אשת הקשר ב-Morning: ${err(e)}`); return; }
     if (!added && c1.contactPerson && c1.contactPerson !== name2) await removeAlias(payer1, c1.contactPerson);
     const e = await addAlias(payer1, name2);
@@ -430,7 +430,7 @@ async function saveDetails(id: string, fd: FormData, back: string): Promise<{ no
           classes: acts.some((a) => isClass(a)) || fd.getAll('group').length > 0,
           camps: acts.some((a) => !isClass(a)) || fd.getAll('camp').length > 0,
         });
-        const newId = await createMorningClient({ name: clientName, phone: phone2, email: email2, labels });
+        const newId = await createMorningClient({ name: clientName, phone: phone2, email: email2, labels }, { source: 'child_page', childId: id, summary: clientName });
         await must(db().from('payer_name_aliases').insert({ morning_customer_id: newId, name: clientName, [P_PHONE]: phone2 || null, [P_EMAILS]: email2 || null }), back);
         row.morning_customer_id_2 = newId;
         notes.push(`יצרתי את ${clientName} ב-Morning`);
@@ -1063,11 +1063,7 @@ export async function createCustomerFromScan(input: NewCustomerInput): Promise<N
     let payerId = input.morningClientId;
     if (!payerId) {
       const clientPayload = { name: clientName, phone: input.payerPhone.trim(), email: input.payerEmail.trim(), labels: [...activityLabels({ classes: input.activity.startsWith('g:'), camps: input.activity.startsWith('c:') }), ...input.labels] };
-      console.log('[morning debug] createCustomerFromScan → /clients:', JSON.stringify(clientPayload, null, 2));
-      payerId = await createMorningClient(clientPayload);
-      console.log('[morning debug] /clients → payerId:', payerId);
-    } else {
-      console.log('[morning debug] createCustomerFromScan → existing Morning client:', payerId);
+      payerId = await createMorningClient(clientPayload, { source: 'scanner_new', summary: clientName });
     }
     const inMorning = input.morningClientId ? 'הלקוח קיים ב-Morning' : 'הלקוח נפתח ב-Morning';
 
@@ -1154,9 +1150,13 @@ export async function createReceiptForNewCustomer(input: NewCustomerReceiptInput
         : [{ description: `דמי הרשמה · ${input.childFirst.trim()}`, price: input.amount }],
       remarks: input.note || undefined,
     };
-    console.log('[morning debug] createReceiptForNewCustomer → receipt:', JSON.stringify(receiptPayload, null, 2));
-    const doc = await createReceipt(receiptPayload);
-    console.log('[morning debug] receipt → result:', JSON.stringify(doc));
+    const doc = await createReceipt(receiptPayload, {
+      source: 'scanner_new', payerId: input.payerId, childId: input.childId,
+      payment: {
+        paid_at: input.date || null, raw_name: input.rawName || null, amount: input.amount, method: input.method, note: input.note || null, reference: input.reference || null,
+        allocations: allocations.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
+      },
+    });
     const docRef = doc.id; // Morning document id (uuid), not its number
 
     for (const a of allocations) {
@@ -1166,13 +1166,6 @@ export async function createReceiptForNewCustomer(input: NewCustomerReceiptInput
         paid_amount: paid, payment_status: lineFor.get(a.linkId)!.status, invoices: [...(link.invoices || []), docRef],
       }).eq('id', a.linkId);
     }
-
-    await db().from('payment_log').insert({
-      paid_at: input.date || null, payer_id: input.payerId, raw_name: input.rawName || null,
-      amount: input.amount, method: input.method, note: input.note || null, reference: input.reference || null,
-      morning_document_id: doc.id, morning_document_number: doc.number, morning_document_url: doc.url,
-      allocations: allocations.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
-    });
 
     revalidatePath('/', 'layout');
     return { ok: true, number: doc.number, url: doc.url };
@@ -1239,7 +1232,7 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
       receiptClient = await createMorningClient({
         name, phone: sp.phone.trim(), email: sp.email.trim(),
         labels: activityLabels({ classes: kidActs.some((a) => isClass(a)), camps: kidActs.some((a) => !isClass(a)) }),
-      });
+      }, { source: 'scanner_second_parent', summary: name });
       const ins = await db().from('payer_name_aliases').insert({
         morning_customer_id: receiptClient, name, [P_PHONE]: sp.phone.trim() || null, [P_EMAILS]: sp.email.trim() || null,
       });
@@ -1263,6 +1256,12 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
         ...(extra > 0 ? [{ description: 'זיכוי לחודשים הבאים', price: extra }] : []),
       ],
       remarks: input.note || undefined,
+    }, {
+      source: 'scanner', payerId: receiptClient,
+      payment: {
+        paid_at: input.date || null, raw_name: input.rawName || null, amount: input.amount, method: input.method, note: input.note || null, reference: input.reference || null,
+        allocations: allocs.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
+      },
     });
     const docRef = doc.id; // Morning document id (uuid), not its number
 
@@ -1273,13 +1272,6 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
         invoices: [...(l.link.invoices || []), docRef],
       }).eq('id', l.link.id);
     }
-
-    await db().from('payment_log').insert({
-      paid_at: input.date || null, payer_id: receiptClient, raw_name: input.rawName || null,
-      amount: input.amount, method: input.method, note: input.note || null, reference: input.reference || null,
-      morning_document_id: doc.id, morning_document_number: doc.number, morning_document_url: doc.url,
-      allocations: allocs.map((a) => ({ child_activity_id: a.linkId, amount: a.amount })),
-    });
 
     // remember the name on the screenshot for next time
     // (a new second parent gets it, so their next payment is matched to them)
