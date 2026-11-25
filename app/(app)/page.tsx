@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { loadModel, loadMorningLog } from '@/lib/data';
+import { loadModel, loadMorningLog, loadRecentPayments } from '@/lib/data';
 import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
 import type { MorningLogRow } from '@/lib/types';
@@ -11,8 +11,7 @@ import { checkAccess } from '@/lib/auth';
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ g?: string; c?: string }> }) {
   const sp = await searchParams;
-  const [m, log, access] = await Promise.all([loadModel(), loadMorningLog(8), checkAccess()]);
-  const receipts = log.filter((r) => r.action === 'create_receipt' && r.ok);
+  const [m, log, receipts, access] = await Promise.all([loadModel(), loadMorningLog(8), loadRecentPayments(6), checkAccess()]);
   const mp = maps(m);
   const thisMonth = monthStart(m.today);
   const charges = allCharges(m);
