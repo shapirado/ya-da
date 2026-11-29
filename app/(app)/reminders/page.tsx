@@ -2,9 +2,9 @@ import Link from 'next/link';
 import { loadModel, loadReminderLog } from '@/lib/data';
 import { familyDebts, fmtMoney } from '@/lib/billing';
 import { fmtDate, fmtDateTime, monthStart } from '@/lib/dates';
-import { reminderMessage, waLink } from '@/lib/messages';
+import { reminderBody } from '@/lib/messages';
 import { Dot, PageHeader } from '@/components/ui';
-import { CopyButton, WaButton } from '@/components/WaButton';
+import { OpeningEditor, ReminderCopy, ReminderOpening, ReminderText, ReminderWa } from '@/components/ReminderOpening';
 
 type SP = { p?: string; show?: string };
 
@@ -13,8 +13,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
   const m = await loadModel();
   const sentLog = await loadReminderLog(monthStart(m.today));
   const all = familyDebts(m).map((d) => {
-    const msg = reminderMessage(d);
-    return { d, msg, wa: waLink(d.payer?.phone, msg), sentAt: sentLog.get(d.payerId) };
+    return { d, body: reminderBody(d), sentAt: sentLog.get(d.payerId) };
   });
   const showSent = sp.show === 'sent';
   const list = all.filter((x) => (showSent ? !!x.sentAt : !x.sentAt));
@@ -28,12 +27,14 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
   };
 
   return (
-    <>
+    <ReminderOpening>
       <PageHeader title="תזכורות תשלום בוואטסאפ" sub={<><span className="hidden md:inline">אני מאגדת את כל החובות לפי הורה משלם — כל הילדים, הפעילויות והחודשים שכבר התחילו, בהודעה אחת</span><span className="md:hidden">הודעה אחת לכל משפחה — כל הילדים והחודשים שהתחילו</span></>} />
 
       <div role="status" className="flex items-center gap-3 px-3.5 md:px-4 py-2.5 md:py-3 rounded-[14px] bg-accent-soft text-accent-dark text-[13px] md:text-sm leading-normal">
         {all.length ? <span>סיימתי לחשב: <b>{all.length} משפחות</b>, <b>{chargeCount} חיובים פתוחים</b>, סה״כ <b>{fmtMoney(total)}</b> (עד {fmtDate(m.today)})</span> : <span>אין חובות פתוחים — אין למי לשלוח תזכורת</span>}
       </div>
+
+      {all.length > 0 && <OpeningEditor />}
 
       <div className="flex flex-wrap gap-4 items-start">
         {/* phones: no outer card — each family is its own card */}
@@ -46,7 +47,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
             </div>
           </div>
           <ul className="list-none m-0 p-0 flex flex-col gap-2.5">
-            {list.map(({ d, msg, wa, sentAt }) => {
+            {list.map(({ d, body, sentAt }) => {
               const on = sel?.d.payerId === d.payerId;
               return (
                 <li key={d.payerId} className={`rounded-2xl md:rounded-[14px] px-3.5 py-3 flex flex-col gap-2.5 ${on ? 'border-2 border-accent bg-white md:bg-[#F7F8FF]' : 'border border-line bg-white'}`}>
@@ -57,7 +58,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
                     </Link>
                     <span className="flex flex-col min-w-[92px]"><span className="text-xs text-muted">חוב משפחתי</span><b className="text-lg">{fmtMoney(d.total)}</b></span>
                     <span className={`hidden md:inline-flex chip min-w-[110px] justify-center ${sentAt ? 'bg-accent-soft text-accent-dark' : 'bg-page text-muted'}`}>{sentAt ? `נשלח ${fmtDateTime(sentAt).slice(0, 10)}` : 'טרם נשלח'}</span>
-                    <span className="hidden md:inline-flex"><WaButton href={wa} payerId={d.payerId} total={d.total} message={msg} label={sentAt ? 'שוב' : 'פתיחה'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} /></span>
+                    <span className="hidden md:inline-flex"><ReminderWa name={d.payer?.name} body={body} phone={d.payer?.phone} payerId={d.payerId} total={d.total} label={sentAt ? 'שוב' : 'פתיחה'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} /></span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {d.charges.map((c) => <span key={c.linkId} className="chip bg-page max-md:!text-xs"><Dot color={c.color} size={8} />{c.childFirst} · {c.label} · <b>{fmtMoney(c.due)}</b></span>)}
@@ -65,14 +66,14 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
                   {/* phones: the open family shows its message right here */}
                   {on && (
                     <div className="md:hidden bg-[#ECE5DA] rounded-[14px] p-3 flex flex-col gap-2.5">
-                      <div className="self-start max-w-[94%] bg-[#D9FDD3] rounded-[10px] px-3 py-2.5 text-sm leading-relaxed whitespace-pre-line">{msg}</div>
-                      <span className="self-start"><CopyButton text={msg} /></span>
+                      <div className="self-start max-w-[94%] bg-[#D9FDD3] rounded-[10px] px-3 py-2.5 text-sm leading-relaxed whitespace-pre-line"><ReminderText name={d.payer?.name} body={body} /></div>
+                      <span className="self-start"><ReminderCopy name={d.payer?.name} body={body} /></span>
                     </div>
                   )}
                   <div className="md:hidden flex items-center gap-2">
                     <span className={`chip !text-xs ${sentAt ? 'bg-accent-soft text-accent-dark' : 'bg-page text-muted'}`}>{sentAt ? `נשלח ${fmtDateTime(sentAt).slice(0, 10)}` : 'טרם נשלח'}</span>
                     <span className="flex-1" />
-                    <WaButton href={wa} payerId={d.payerId} total={d.total} message={msg} label={sentAt ? 'שליחה שוב' : 'פתיחה בוואטסאפ'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} />
+                    <ReminderWa name={d.payer?.name} body={body} phone={d.payer?.phone} payerId={d.payerId} total={d.total} label={sentAt ? 'שליחה שוב' : 'פתיחה בוואטסאפ'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} />
                   </div>
                 </li>
               );
@@ -87,14 +88,14 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
               <h2 id="msg-h" className="m-0 text-[17px] text-[#2B2722]">ההודעה ל{sel.d.payer?.name || ''}</h2>
               <span className="text-[13px] text-[#4A453C]">{sel.d.charges.length} חיובים</span>
             </div>
-            <div className="self-start max-w-[94%] bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line">{sel.msg}</div>
+            <div className="self-start max-w-[94%] bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={sel.d.payer?.name} body={sel.body} /></div>
             <div className="flex gap-2 flex-wrap">
-              <WaButton href={sel.wa} payerId={sel.d.payerId} total={sel.d.total} message={sel.msg} label="פתיחה ב-WhatsApp" className="btn-wa flex-[1_1_160px]" title="אפתח את WhatsApp Web או את האפליקציה" />
-              <CopyButton text={sel.msg} />
+              <ReminderWa name={sel.d.payer?.name} body={sel.body} phone={sel.d.payer?.phone} payerId={sel.d.payerId} total={sel.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-[1_1_160px]" title="אפתח את WhatsApp Web או את האפליקציה" />
+              <ReminderCopy name={sel.d.payer?.name} body={sel.body} />
             </div>
           </section>
         )}
       </div>
-    </>
+    </ReminderOpening>
   );
 }

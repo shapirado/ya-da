@@ -6,21 +6,26 @@ export function firstName(full: string | null | undefined): string {
   return (full || '').trim().split(/\s+/)[0] || '';
 }
 
-/** One personal message per family, listing every open charge and the total. */
-export function reminderMessage(d: FamilyDebt, signature = process.env.STUDIO_SIGNATURE || 'גליה', studioPhone = process.env.STUDIO_PHONE || ''): string {
+/** The reminder's opening; {שם} is the payer's first name. Editable on the reminders page (not saved). */
+export const DEFAULT_OPENING = 'היי {שם}, 🙋‍♀️\n🌈תזכורת תשלום לחוג אומנות, סטודיו ידיים:';
+
+/** The part that isn't edited: every open charge, the total and how to pay. */
+export function reminderBody(d: FamilyDebt): string {
   // "עמית - אוקטובר 330₪" for a class month, "עמית - קייטנת חנוכה 450₪" for a camp
   const amount = (n: number) => `${fmtMoney(n).replace('₪', '')}₪`;
   const lines = d.charges.map((c) => `• ${c.childFirst} - ${c.isClass ? monthName(c.month) : c.shortLabel} ${amount(c.due)}`);
-  const pay =`אפשר לשלם בפייבוקס או בהעברה בנקאית לדליה .`;
+  const pay = `אפשר לשלם בפייבוקס או בהעברה בנקאית לדליה .`;
   return [
-    `היי ${firstName(d.payer?.name)}, 🙋‍♀️`,
-      '🌈תזכורת תשלום לחוג אומנות, סטודיו ידיים:',
-        '',
     ...lines,
-    `*סה״כ לתשלום: ${fmtMoney(d.total)}*`, 
-     
+    `*סה״כ לתשלום: ${fmtMoney(d.total)}*`,
     `${pay} \n תודה🙂`,
   ].join('\n');
+}
+
+/** One personal message per family: the opening with the payer's name, a blank line, then the details. */
+export function composeReminder(opening: string, payerName: string | null | undefined, body: string): string {
+  const head = opening.split('{שם}').join(firstName(payerName)).trim();
+  return head ? `${head}\n\n${body}` : body;
 }
 
 /** Israeli phone → wa.me link (opens WhatsApp Web or the app). */
