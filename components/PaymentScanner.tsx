@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { commitPayment, createCustomerFromScan, createReceiptForNewCustomer, enrollFromScan, findDepositItems, payerCharges, scanScreenshot, searchMorning, type CampPayKind, type DepositItem, type EnrollOptions, type PayerOption, type ScanCtx, type ScanItem, type ScanSuggest } from '@/app/actions';
 import type { MorningClientHit, MorningItemHit } from '@/lib/morning';
 import type { PaymentMethod } from '@/lib/types';
+import type { ReceiptOffer } from '@/lib/messages';
+import { ReceiptOfferCard } from './ReceiptOfferCard';
 import { MORNING_LABELS } from '@/lib/flags';
 import { MethodIcon, METHOD_LABEL } from './ui';
 import { DateField } from './DateField';
@@ -381,7 +383,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
   const [splitNote, setSplitNote] = useState('');
   const fresh = () => { touched.current = false; splitFor.current = ''; setSplitNote(''); };
   const edited = () => { touched.current = true; setSplitNote(''); };
-  const [receipt, setReceipt] = useState<{ number: string | null; url: string | null } | null>(null);
+  const [receipt, setReceipt] = useState<{ number: string | null; url: string | null; offer: ReceiptOffer | null } | null>(null);
   // the sender as a second parent of payer 1's children (opt-in; opened in Morning on "הפקת קבלה")
   const [sp, setSp] = useState({ on: false, name: '', phone: '', email: '' });
   const spFor = useRef<string | null>(null);
@@ -500,7 +502,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
     if (mode === 'new') setDoneName(payerName);
     if (spActive) setDoneName(sp.name.trim());
     if ('warning' in res && res.warning) setMsg(res.warning);
-    setReceipt({ number: res.number, url: res.url });
+    setReceipt({ number: res.number, url: res.url, offer: res.offer });
     setState('done');
     router.refresh();
   }
@@ -512,6 +514,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
         <span className="flex-1 text-ok">{doneName && mode === 'new' ? `רשמתי את ${ncFirst} אצל ${doneName} ו` : doneName ? `פתחתי את ${doneName} ב-Morning כמשלם/ת נוסף/ת, ול${doneName} ` : `ל${option?.name} `}הפקתי קבלה {receipt?.number || ''} על {money(amt)} ועדכנתי את החיובים</span>
         {receipt?.url && <a href={receipt.url} target="_blank" rel="noopener" className="btn-secondary no-underline">פתיחת הקבלה</a>}
         {msg && <span className="basis-full text-sm text-warn">{msg}</span>}
+        {receipt?.offer && <ReceiptOfferCard offer={receipt.offer} />}
       </div>
     );
   }

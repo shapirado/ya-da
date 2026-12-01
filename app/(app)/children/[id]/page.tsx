@@ -12,6 +12,8 @@ import { PriceEdit } from '@/components/PriceEdit';
 import { StopParticipation } from '@/components/StopParticipation';
 import { BackIcon, Dot, GenderIcon, PageHeader, StatusChip } from '@/components/ui';
 import { Flash } from '@/components/Flash';
+import { ReceiptOfferCard } from '@/components/ReceiptOfferCard';
+import { receiptOfferFor } from '@/lib/receiptOffer';
 import { SubmitButton } from '@/components/SubmitButton';
 
 type Receipt = ReceiptRef;
@@ -41,7 +43,7 @@ async function morningClient(id: string | null): Promise<MorningClient | null> {
   try { return await getMorningClient(id); } catch (e) { console.log('[child page] Morning client', id, e instanceof Error ? e.message : e); return null; }
 }
 
-export default async function ChildPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string; future?: string }> }) {
+export default async function ChildPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string; future?: string; receipt?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const m = await loadModel();
@@ -73,6 +75,9 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
   const hiddenFuture = charges.filter((c) => c.isClass && !c.started && !hasPayment(c)).length;
   const receipts = await loadReceipts([...new Set(charges.flatMap((c) => c.invoices))], [child.morning_customer_id, child.morning_customer_id_2]);
 
+  // just registered with a payment: the receipt's customer has no email → offer to send it by WhatsApp
+  const offer = sp.receipt ? await receiptOfferFor(sp.receipt) : null;
+
   // a group whose first month for this child is this month: its join month shows under the group in the שיבוץ card
   const join: Record<string, JoinInfo> = {};
   for (const [gid, rows] of byGroup) {
@@ -101,6 +106,7 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
         <Link href="/children" className="btn-secondary no-underline">חזרה לרשימה</Link>
       </PageHeader>
       <Flash ok={sp.ok} err={sp.err} />
+      {offer && <ReceiptOfferCard offer={offer} />}
 
       <div className="flex flex-wrap gap-8 items-start">
         {/* side column: details + enrolment, one form, one save */}

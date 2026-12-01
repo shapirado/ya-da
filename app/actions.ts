@@ -11,6 +11,8 @@ import { activityLabels, createMorningClient, createReceipt, getMorningClient, u
 import { extractPaymentsDebug, extractRegistration, type ExtractedPayment, type ExtractedRegistration } from '@/lib/gemini';
 import { addMonths, fmtDate, joinMonthPrice, monthEnd, monthLabel, monthStart, monthsBetween, todayISO } from '@/lib/dates';
 import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
+import type { ReceiptOffer } from '@/lib/messages';
+import { receiptOffer } from '@/lib/receiptOffer';
 
 // ---------- helpers ----------
 
@@ -268,6 +270,7 @@ export async function createChild(fd: FormData) {
 
   // Registration payment (מקדמה / דמי הרשמה): allocate it, issue a Morning receipt, log it.
   let payMsg = '';
+  let receiptId: string | null = null; // the child page offers to send it by WhatsApp
   const paidAmount = num(fd, 'paid_amount');
   if (paidAmount && paidAmount > 0) {
     const method = (s(fd, 'paid_method') || 'other') as PaymentMethod;
@@ -296,6 +299,7 @@ export async function createChild(fd: FormData) {
           },
         });
         docRef = doc.id; // Morning document id (uuid)
+        receiptId = doc.id;
         payMsg = ` והפקתי קבלה ${doc.number || ''}`;
       } catch (e) {
         payMsg = ` (רשמתי את התשלום אבל הקבלה ב-Morning נכשלה: ${(e as Error).message})`;
@@ -315,7 +319,7 @@ export async function createChild(fd: FormData) {
     }
   }
 
-  done(`/children/${child.id}`, { ok: `שמרתי את ${first} ויצרתי ${n} חיובים${payMsg}` });
+  done(`/children/${child.id}`, { ok: `שמרתי את ${first} ויצרתי ${n} חיובים${payMsg}`, ...(receiptId ? { receipt: receiptId } : {}) });
 }
 
 /**
@@ -1167,8 +1171,9 @@ export async function createReceiptForNewCustomer(input: NewCustomerReceiptInput
       }).eq('id', a.linkId);
     }
 
+    const offer = await receiptOffer(input.payerId, doc);
     revalidatePath('/', 'layout');
-    return { ok: true, number: doc.number, url: doc.url };
+    return { ok: true, number: doc.number, url: doc.url, offer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -1191,7 +1196,8 @@ export type CommitInput = {
   secondParent?: { name: string; phone: string; email: string } | null;
 };
 
-export type CommitResult = { ok: true; number: string | null; url: string | null; warning?: string } | { ok: false; error: string };
+/** offer: the receipt's customer has no email in Morning → a WhatsApp message to send */
+export type CommitResult = { ok: true; number: string | null; url: string | null; warning?: string; offer: ReceiptOffer | null } | { ok: false; error: string };
 
 export async function commitPayment(input: CommitInput): Promise<CommitResult> {
   await requireAccess();
@@ -1281,8 +1287,9 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
       if (fail) console.log('[alias] not saved:', fail);
     }
 
+    const offer = await receiptOffer(receiptClient, doc);
     revalidatePath('/', 'layout');
-    return { ok: true, number: doc.number, url: doc.url, warning };
+    return { ok: true, number: doc.number, url: doc.url, warning, offer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

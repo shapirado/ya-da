@@ -28,6 +28,45 @@ export function composeReminder(opening: string, payerName: string | null | unde
   return head ? `${head}\n\n${body}` : body;
 }
 
+const STUDIO_SENDER = 'דליה הררי | סטודיו ידיים';
+
+/** The text Morning itself sends by WhatsApp, with the document's download link. */
+export function receiptMessage(number: string | null, url: string): string {
+  return [
+    `קיבלת חשבונית מס / קבלה ${number ? `${number} ` : ''}מ${STUDIO_SENDER}`,
+    url,
+    'כדאי לדעת: המסמך זמין להורדה למשך שנה..',
+  ].join('\n');
+}
+
+/** A receipt to send by WhatsApp, because its customer has no email in Morning. */
+export type ReceiptOffer = {
+  name: string;
+  phone: string; // '' = none: the message can only be copied
+  message: string;
+  checked: boolean; // false = Morning couldn't be read, so the email is unknown
+};
+
+/**
+ * The offer for a receipt just issued, or null when none is needed. Any email on the customer (the payer's or the
+ * contact's) counts. The payer's phone is `phone`; `mobile` belongs to the contact when there is one.
+ * client null = Morning couldn't be read: offered anyway, with the details stored here.
+ */
+export function offerFor(
+  doc: { number: string | null; url: string | null },
+  client: { name: string; phone: string; mobile: string; emails: string[]; contactPerson: string } | null,
+  stored: { name: string; phone: string },
+): ReceiptOffer | null {
+  if (!doc.url) return null;
+  if (client?.emails.some((e) => e.trim())) return null;
+  return {
+    name: client?.name || stored.name,
+    phone: client ? client.phone || (client.contactPerson ? '' : client.mobile) : stored.phone,
+    message: receiptMessage(doc.number, doc.url),
+    checked: !!client,
+  };
+}
+
 /** Israeli phone → wa.me link (opens WhatsApp Web or the app). */
 export function waLink(phone: string | null | undefined, text: string): string | null {
   const digits = (phone || '').replace(/\D/g, '');
