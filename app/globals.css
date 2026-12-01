@@ -17,6 +17,9 @@
   --color-warn: #8A4F00;
   --color-warn-soft: #FCF0DC;
   --color-wa: #157A47;
+  --color-mrng: #04363D; /* the invoice panel follows Morning's colours */
+  --color-mrng-accent: #087A59;
+  --color-mrng-soft: #E2F7EE;
   --color-nav: #17161C;
   --color-nav-active: #2C2B33;
 }
@@ -38,3 +41,9 @@ body { font-variant-numeric: tabular-nums; }
 
 @keyframes ydspin { to { transform: rotate(360deg); } }
 @utility spinner { width: 14px; height: 14px; border-radius: 9999px; border: 2px solid #B8C0F0; border-top-color: var(--color-accent); animation: ydspin .9s linear infinite; flex: none; }
+
+/* invoice panel: slides in from the left; the row it was opened from stays marked */
+@keyframes mrngin { from { transform: translateX(-100%); } }
+.mrng-panel[open] { animation: mrngin .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { .mrng-panel[open] { animation: none; } }
+tr:has([data-invoice][aria-expanded="true"]) { background: var(--color-accent-soft); }

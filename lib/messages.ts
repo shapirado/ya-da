@@ -31,9 +31,9 @@ export function composeReminder(opening: string, payerName: string | null | unde
 const STUDIO_SENDER = 'דליה הררי | סטודיו ידיים';
 
 /** The text Morning itself sends by WhatsApp, with the document's download link. */
-export function receiptMessage(number: string | null, url: string): string {
+export function receiptMessage(number: string | null, url: string, typeLabel = 'חשבונית מס / קבלה'): string {
   return [
-    `קיבלת חשבונית מס / קבלה ${number ? `${number} ` : ''}מ${STUDIO_SENDER}`,
+    `קיבלת ${typeLabel} ${number ? `${number} ` : ''}מ${STUDIO_SENDER}`,
     url,
     'כדאי לדעת: המסמך זמין להורדה למשך שנה..',
   ].join('\n');
@@ -47,9 +47,14 @@ export type ReceiptOffer = {
   checked: boolean; // false = Morning couldn't be read, so the email is unknown
 };
 
+/** The payer's own phone is `phone`; `mobile` belongs to the contact when there is one. */
+export function payerPhone(c: { phone: string; mobile: string; contactPerson: string }): string {
+  return c.phone || (c.contactPerson ? '' : c.mobile);
+}
+
 /**
  * The offer for a receipt just issued, or null when none is needed. Any email on the customer (the payer's or the
- * contact's) counts. The payer's phone is `phone`; `mobile` belongs to the contact when there is one.
+ * contact's) counts.
  * client null = Morning couldn't be read: offered anyway, with the details stored here.
  */
 export function offerFor(
@@ -61,7 +66,7 @@ export function offerFor(
   if (client?.emails.some((e) => e.trim())) return null;
   return {
     name: client?.name || stored.name,
-    phone: client ? client.phone || (client.contactPerson ? '' : client.mobile) : stored.phone,
+    phone: client ? payerPhone(client) : stored.phone,
     message: receiptMessage(doc.number, doc.url),
     checked: !!client,
   };

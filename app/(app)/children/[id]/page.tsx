@@ -13,6 +13,7 @@ import { StopParticipation } from '@/components/StopParticipation';
 import { BackIcon, Dot, GenderIcon, PageHeader, StatusChip } from '@/components/ui';
 import { Flash } from '@/components/Flash';
 import { ReceiptOfferCard } from '@/components/ReceiptOfferCard';
+import { InvoiceLink } from '@/components/InvoiceLink';
 import { receiptOfferFor } from '@/lib/receiptOffer';
 import { SubmitButton } from '@/components/SubmitButton';
 
@@ -197,7 +198,7 @@ function ChargeTable({ rows, childId, receipts, camp = false }: { rows: Charge[]
                   {docs.length ? docs.map((d, i) => (
                     <span key={d.id}>
                       {i > 0 && ', '}
-                      {d.url ? <a href={d.url} target="_blank" rel="noopener" title="אפתח את הקבלה ב-Morning">{d.number}</a> : d.number}
+                      <InvoiceLink id={d.id}>{d.number}</InvoiceLink>
                     </span>
                   )) : <span className="text-muted">—</span>}
                 </td>

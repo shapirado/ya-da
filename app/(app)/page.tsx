@@ -6,6 +6,7 @@ import type { MorningLogRow } from '@/lib/types';
 import { Dot, GenderIcon, Method, MethodIcon, PageHeader, PlusIcon, StatusChip, WhatsAppIcon, iconBtn } from '@/components/ui';
 import { MobileMenu } from '@/components/MobileMenu';
 import { Sheet } from '@/components/Sheet';
+import { InvoiceLink } from '@/components/InvoiceLink';
 import { morningConfigured } from '@/lib/morning';
 import { checkAccess } from '@/lib/auth';
 
@@ -272,11 +273,9 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub: s
 
 const ACTION_LABEL: Record<MorningLogRow['action'], string> = { create_receipt: 'קבלה', create_client: 'לקוח/ה חדש/ה', update_client: 'עדכון לקוח/ה' };
 
-/** The result of one Morning write: the receipt link, a check, or "נכשל" with Morning's error on hover. */
+/** The result of one Morning write: the receipt (opens the invoice panel), a check, or "נכשל" with Morning's error on hover. */
 function LogResult({ r }: { r: MorningLogRow }) {
   if (!r.ok) return <span className="chip bg-bad-soft text-bad" title={r.error || ''}>נכשל</span>;
   if (r.action !== 'create_receipt') return <span className="chip bg-ok-soft text-ok" aria-label="בוצע">✓</span>;
-  return r.document_url
-    ? <a href={r.document_url} target="_blank" rel="noopener" className="chip bg-ok-soft text-ok no-underline">קבלה {r.document_number}</a>
-    : <span className="chip bg-ok-soft text-ok">קבלה {r.document_number || ''}</span>;
+  return <InvoiceLink id={r.document_id} className="chip border-0 bg-ok-soft text-ok">קבלה {r.document_number || ''}</InvoiceLink>;
 }

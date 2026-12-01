@@ -7,11 +7,12 @@ import { requireAccess } from '@/lib/auth';
 import { addAlias, loadAliases, loadModel, loadPaymentLog, loadSettings, P_EMAILS, P_PHONE, removeAlias } from '@/lib/data';
 import { allCharges, allocate, childName, familyDebts, groupLabel, isClass, openCharges, round2, statusFor, type Charge, type Model } from '@/lib/billing';
 import { rankPayers, normName, sameFirstName, splitSender } from '@/lib/matching';
-import { activityLabels, createMorningClient, createReceipt, getMorningClient, updateMorningClient, morningConfigured, searchMorningClients, searchMorningItems, testMorningConnection, type MorningClientHit, type MorningItemHit, type MorningTestResult } from '@/lib/morning';
+import { activityLabels, createMorningClient, createReceipt, getDocument, getMorningClient, updateMorningClient, morningConfigured, searchMorningClients, searchMorningItems, testMorningConnection, type MorningClientHit, type MorningItemHit, type MorningTestResult } from '@/lib/morning';
 import { extractPaymentsDebug, extractRegistration, type ExtractedPayment, type ExtractedRegistration } from '@/lib/gemini';
 import { addMonths, fmtDate, joinMonthPrice, monthEnd, monthLabel, monthStart, monthsBetween, todayISO } from '@/lib/dates';
 import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
-import type { ReceiptOffer } from '@/lib/messages';
+import { payerPhone, type ReceiptOffer } from '@/lib/messages';
+import { toInvoiceView, type InvoiceView } from '@/lib/invoice';
 import { receiptOffer } from '@/lib/receiptOffer';
 
 // ---------- helpers ----------
@@ -46,6 +47,25 @@ async function must<T>(p: PromiseLike<{ data: T; error: { message: string } | nu
 export async function testMorning(): Promise<MorningTestResult> {
   await requireAccess();
   return testMorningConnection();
+}
+
+// ---------- invoice panel ----------
+
+export type InvoiceResult = { ok: true; invoice: InvoiceView; phone: string } | { ok: false; error: string };
+
+/** One Morning document for the invoice panel, and the customer's phone for WhatsApp (as Morning has it now). */
+export async function loadInvoice(id: string): Promise<InvoiceResult> {
+  await requireAccess();
+  try {
+    const invoice = toInvoiceView(await getDocument(id));
+    let phone = invoice.clientPhone;
+    if (invoice.clientId) {
+      try { phone = payerPhone(await getMorningClient(invoice.clientId)); } catch (e) { console.log('[invoice] client', (e as Error).message); }
+    }
+    return { ok: true, invoice, phone };
+  } catch (e) {
+    return { ok: false, error: `לא הצלחתי לטעון את החשבונית מ-Morning — ${e instanceof Error ? e.message : 'שגיאה לא ידועה'}` };
+  }
 }
 
 // ---------- settings ----------
@@ -607,7 +627,7 @@ function secondParentOffer(model: Model, aliases: Alias[], payerId: string, reas
   return { ownName: own, childFirst, kids: kids.map((k) => ({ id: k.id, first: k.first_name || '', hasSecond: !!k.morning_customer_id_2 })) };
 }
 
-export type DupAlert = { text: string; url: string | null };
+export type DupAlert = { text: string; url: string | null; documentId: string | null };
 
 /** The child + activity the note is about, and where that charge stands for this payer. */
 export type Focus = {
@@ -623,7 +643,7 @@ export type Focus = {
   paid: number;
   /** first names to choose from when it isn't clear which child the payment is for (empty when it is) */
   pick: string[];
-  payments: { date: string | null; amount: number; number: string | null; url: string | null }[];
+  payments: { date: string | null; amount: number; number: string | null; documentId: string | null }[];
 };
 
 /** What the scanned payment says — needed again when a payer is picked by hand. */
@@ -768,6 +788,7 @@ function referenceAlerts(logs: PaymentLog[], reference: string): DupAlert[] {
   return logs.filter((l) => (l.reference || '').trim() === ref).map((l) => ({
     text: `התשלום הזה כבר נרשם: אסמכתא ${ref}, ${ils(l.amount)} ב-${fmtDate(logDate(l))}${receiptOf(l)}`,
     url: l.morning_document_url,
+    documentId: l.morning_document_id,
   }));
 }
 
@@ -832,7 +853,7 @@ function buildOption(model: Model, logs: PaymentLog[], enroll: EnrollOptions, pa
   }
   const payments = charge
     ? logs.flatMap((l) => (l.allocations || []).filter((a) => a.child_activity_id === charge!.linkId)
-        .map((a) => ({ date: logDate(l), amount: Number(a.amount), number: l.morning_document_number, url: l.morning_document_url })))
+        .map((a) => ({ date: logDate(l), amount: Number(a.amount), number: l.morning_document_number, documentId: l.morning_document_id })))
     : [];
   const focus: Focus = {
     childId: kid?.id || null,
@@ -853,15 +874,15 @@ function buildOption(model: Model, logs: PaymentLog[], enroll: EnrollOptions, pa
   for (const l of logs) {
     if (l.payer_id !== payerId || !l.paid_at || l.paid_at !== ctx.date || Math.abs(Number(l.amount) - amount) > 0.005) continue;
     if (l.morning_document_url && flagged.has(l.morning_document_url)) continue;
-    alerts.push({ text: `כבר נרשם תשלום של ${ils(l.amount)} מהמשלם/ת הזה/ו בתאריך ${fmtDate(l.paid_at)}${receiptOf(l)}`, url: l.morning_document_url });
+    alerts.push({ text: `כבר נרשם תשלום של ${ils(l.amount)} מהמשלם/ת הזה/ו בתאריך ${fmtDate(l.paid_at)}${receiptOf(l)}`, url: l.morning_document_url, documentId: l.morning_document_id });
   }
   if (charge) {
     const what = `${activityLabel} של ${focus.childName}`;
     if (charge.due <= 0) {
-      alerts.push({ text: `${what} כבר שולמה במלואה (${ils(charge.paid)})`, url: payments[payments.length - 1]?.url || null });
+      alerts.push({ text: `${what} כבר שולמה במלואה (${ils(charge.paid)})`, url: null, documentId: payments[payments.length - 1]?.documentId || null });
     } else if (charge.paid > 0 && (Math.abs(charge.paid - amount) < 0.005 || payments.some((p) => Math.abs(p.amount - amount) < 0.005))) {
       const prev = payments.find((p) => Math.abs(p.amount - amount) < 0.005) || payments[payments.length - 1];
-      alerts.push({ text: `כבר שולם סכום זהה (${ils(amount)}) עבור ${what}${prev?.date ? ` ב-${fmtDate(prev.date)}` : ''} — ייתכן שזו אותה ${charge.status === 'deposit' ? 'מקדמה' : 'העברה'}`, url: prev?.url || null });
+      alerts.push({ text: `כבר שולם סכום זהה (${ils(amount)}) עבור ${what}${prev?.date ? ` ב-${fmtDate(prev.date)}` : ''} — ייתכן שזו אותה ${charge.status === 'deposit' ? 'מקדמה' : 'העברה'}`, url: null, documentId: prev?.documentId || null });
     }
   }
 
@@ -1173,7 +1194,7 @@ export async function createReceiptForNewCustomer(input: NewCustomerReceiptInput
 
     const offer = await receiptOffer(input.payerId, doc);
     revalidatePath('/', 'layout');
-    return { ok: true, number: doc.number, url: doc.url, offer };
+    return { ok: true, id: doc.id, number: doc.number, offer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -1197,7 +1218,7 @@ export type CommitInput = {
 };
 
 /** offer: the receipt's customer has no email in Morning → a WhatsApp message to send */
-export type CommitResult = { ok: true; number: string | null; url: string | null; warning?: string; offer: ReceiptOffer | null } | { ok: false; error: string };
+export type CommitResult = { ok: true; id: string; number: string | null; warning?: string; offer: ReceiptOffer | null } | { ok: false; error: string };
 
 export async function commitPayment(input: CommitInput): Promise<CommitResult> {
   await requireAccess();
@@ -1289,7 +1310,7 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
 
     const offer = await receiptOffer(receiptClient, doc);
     revalidatePath('/', 'layout');
-    return { ok: true, number: doc.number, url: doc.url, warning, offer };
+    return { ok: true, id: doc.id, number: doc.number, warning, offer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

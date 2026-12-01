@@ -4,6 +4,7 @@ import { activityLabel, childName, fmtMoney, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime } from '@/lib/dates';
 import { Method, MethodIcon, Notice, PageHeader } from '@/components/ui';
 import { PaymentScanner } from '@/components/PaymentScanner';
+import { InvoiceLink } from '@/components/InvoiceLink';
 import { fetchDocument, morningConfigured } from '@/lib/morning';
 
 type SP = { tab?: string };
@@ -36,7 +37,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                   <MethodIcon method={r.method} size={28} />
                   <span className="flex-1 min-w-0 flex flex-col">
                     <span className="font-medium text-sm">{(r.payer_id && payers.get(r.payer_id)) || r.raw_name || '—'}</span>
-                    <span className="text-xs text-muted">{fmtDate(r.paid_at)}{r.morning_document_number ? <> · {r.morning_document_url ? <a href={r.morning_document_url} target="_blank" rel="noopener">קבלה {r.morning_document_number}</a> : `קבלה ${r.morning_document_number}`}</> : ''}</span>
+                    <span className="text-xs text-muted">{fmtDate(r.paid_at)}{r.morning_document_number ? <> · <InvoiceLink id={r.morning_document_id}>קבלה {r.morning_document_number}</InvoiceLink></> : ''}</span>
                   </span>
                   <b className="text-sm">{fmtMoney(r.amount)}</b>
                 </li>
@@ -54,7 +55,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                       <td className="td text-muted">{r.raw_name}</td>
                       <td className="td"><Method method={r.method} /></td>
                       <td className="td font-semibold">{fmtMoney(r.amount)}</td>
-                      <td className="td">{r.morning_document_url ? <a href={r.morning_document_url} target="_blank" rel="noopener">{r.morning_document_number || 'פתיחה'}</a> : r.morning_document_number}</td>
+                      <td className="td"><InvoiceLink id={r.morning_document_id}>{r.morning_document_number || (r.morning_document_id ? 'פתיחה' : '')}</InvoiceLink></td>
                       <td className="td text-muted text-sm">{fmtDateTime(r.created_at)}</td>
                     </tr>
                   ))}
@@ -113,8 +114,8 @@ async function MorningReceipts() {
               {(refs.get(d.id) || []).map((t, i) => <span key={i} className="text-xs text-[#3A3842]">{t}</span>)}
             </>
           );
-          const cls = 'bg-white border border-line rounded-[14px] px-3.5 py-3 flex flex-col gap-1 text-ink no-underline';
-          return d.url ? <a key={d.id} href={d.url} target="_blank" rel="noopener" className={cls}>{body}</a> : <div key={d.id} className={cls}>{body}</div>;
+          const cls = 'bg-white border border-line rounded-[14px] px-3.5 py-3 flex flex-col items-stretch gap-1 text-start text-ink';
+          return <InvoiceLink key={d.id} id={d.id} className={cls}>{body}</InvoiceLink>;
         })}
         {!ids.length && <p className="text-muted text-sm m-0">אין קבלות מקושרות — המזהים נשמרים על הפעילות של כל ילד/ה</p>}
       </div>
@@ -124,7 +125,7 @@ async function MorningReceipts() {
           <tbody>
             {sorted.filter((d) => d.ok).map((d) => (
               <tr key={d.id}>
-                <td className="td font-medium">{d.url ? <a href={d.url} target="_blank" rel="noopener">{d.number || 'פתיחה'}</a> : d.number || '—'}</td>
+                <td className="td font-medium"><InvoiceLink id={d.id}>{d.number || 'פתיחה'}</InvoiceLink></td>
                 <td className="td">{d.date ? fmtDate(d.date.slice(0, 10)) : '—'}</td>
                 <td className="td">{d.clientName || '—'}</td>
                 <td className="td font-semibold">{d.amount != null ? fmtMoney(d.amount) : '—'}</td>

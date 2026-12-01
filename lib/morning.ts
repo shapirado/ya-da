@@ -279,6 +279,14 @@ export async function createReceipt(input: {
   };
 }
 
+/** One document as Morning returns it (the invoice panel). Logs the field names, never the values. */
+export async function getDocument(id: string): Promise<unknown> {
+  const d = await get<any>(`/documents/${encodeURIComponent(id)}`);
+  const keys = (v: unknown) => (v && typeof v === 'object' ? Object.keys(v) : v);
+  console.log('[invoice] fields:', JSON.stringify({ document: keys(d), income: keys(d?.income?.[0]), payment: keys(d?.payment?.[0]), client: keys(d?.client), createdType: typeof d?.creationDate }));
+  return d;
+}
+
 export type MorningDocInfo = {
   id: string;
   number: string | null;

@@ -7,6 +7,7 @@ import type { MorningClientHit, MorningItemHit } from '@/lib/morning';
 import type { PaymentMethod } from '@/lib/types';
 import type { ReceiptOffer } from '@/lib/messages';
 import { ReceiptOfferCard } from './ReceiptOfferCard';
+import { InvoiceLink } from './InvoiceLink';
 import { MORNING_LABELS } from '@/lib/flags';
 import { MethodIcon, METHOD_LABEL } from './ui';
 import { DateField } from './DateField';
@@ -288,7 +289,7 @@ function FocusPanel({ part, option, enroll, onEnrolled, onPick }: { part: 'info'
         {f.payments.map((p, i) => (
           <div key={i} className={`${row} text-[13px] text-muted`}>
             <span>תשלום קודם · {ddmmyyyy(p.date)}</span>
-            <span>{money(p.amount)}{p.url ? <> · <a href={p.url} target="_blank" rel="noopener">קבלה {p.number || ''}</a></> : p.number ? ` · קבלה ${p.number}` : ''}</span>
+            <span>{money(p.amount)}{p.documentId ? <> · <InvoiceLink id={p.documentId}>קבלה {p.number || ''}</InvoiceLink></> : p.number ? ` · קבלה ${p.number}` : ''}</span>
           </div>
         ))}
       </div>
@@ -383,7 +384,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
   const [splitNote, setSplitNote] = useState('');
   const fresh = () => { touched.current = false; splitFor.current = ''; setSplitNote(''); };
   const edited = () => { touched.current = true; setSplitNote(''); };
-  const [receipt, setReceipt] = useState<{ number: string | null; url: string | null; offer: ReceiptOffer | null } | null>(null);
+  const [receipt, setReceipt] = useState<{ id: string; number: string | null; offer: ReceiptOffer | null } | null>(null);
   // the sender as a second parent of payer 1's children (opt-in; opened in Morning on "הפקת קבלה")
   const [sp, setSp] = useState({ on: false, name: '', phone: '', email: '' });
   const spFor = useRef<string | null>(null);
@@ -502,7 +503,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
     if (mode === 'new') setDoneName(payerName);
     if (spActive) setDoneName(sp.name.trim());
     if ('warning' in res && res.warning) setMsg(res.warning);
-    setReceipt({ number: res.number, url: res.url, offer: res.offer });
+    setReceipt({ id: res.id, number: res.number, offer: res.offer });
     setState('done');
     router.refresh();
   }
@@ -512,7 +513,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
       <div className="card flex flex-wrap items-center gap-3 !bg-ok-soft !border-ok-soft">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E6E46" strokeWidth="2.4" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
         <span className="flex-1 text-ok">{doneName && mode === 'new' ? `רשמתי את ${ncFirst} אצל ${doneName} ו` : doneName ? `פתחתי את ${doneName} ב-Morning כמשלם/ת נוסף/ת, ול${doneName} ` : `ל${option?.name} `}הפקתי קבלה {receipt?.number || ''} על {money(amt)} ועדכנתי את החיובים</span>
-        {receipt?.url && <a href={receipt.url} target="_blank" rel="noopener" className="btn-secondary no-underline">פתיחת הקבלה</a>}
+        {receipt && <InvoiceLink id={receipt.id} className="btn-secondary">פתיחת הקבלה</InvoiceLink>}
         {msg && <span className="basis-full text-sm text-warn">{msg}</span>}
         {receipt?.offer && <ReceiptOfferCard offer={receipt.offer} />}
       </div>
@@ -525,7 +526,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
           <div role="alert" className="flex flex-col gap-2 p-3 rounded-[14px] bg-warn-soft text-sm">
             <b className="text-warn">נראה כמו תשלום כפול</b>
             {alerts.map((a, i) => (
-              <span key={i}>{a.text}{a.url && <> · <a href={a.url} target="_blank" rel="noopener">פתיחת הקבלה</a></>}</span>
+              <span key={i}>{a.text}{a.documentId && <> · <InvoiceLink id={a.documentId}>פתיחת הקבלה</InvoiceLink></>}</span>
             ))}
             <label className="flex items-center gap-2.5 min-h-11 font-medium">
               <input type="checkbox" checked={notDup} onChange={(e) => setNotDup(e.target.checked)} className="w-5 h-5 accent-accent flex-none" />
