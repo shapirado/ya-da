@@ -8,12 +8,13 @@ import { addAlias, loadAliases, loadModel, loadPaymentLog, loadSettings, P_EMAIL
 import { allCharges, allocate, childName, familyDebts, groupLabel, isClass, openCharges, round2, statusFor, type Charge, type Model } from '@/lib/billing';
 import { rankPayers, normName, sameFirstName, splitSender } from '@/lib/matching';
 import { activityLabels, createMorningClient, createReceipt, getDocument, getMorningClient, updateMorningClient, morningConfigured, searchMorningClients, searchMorningItems, testMorningConnection, type MorningClientHit, type MorningItemHit, type MorningTestResult } from '@/lib/morning';
-import { extractPaymentsDebug, extractRegistration, type ExtractedPayment, type ExtractedRegistration } from '@/lib/gemini';
+import { extractContact, extractPaymentsDebug, extractRegistration, extractTreatmentPayment, type ExtractedPayment, type ExtractedRegistration } from '@/lib/gemini';
 import { addMonths, fmtDate, joinMonthPrice, monthEnd, monthLabel, monthStart, monthsBetween, todayISO } from '@/lib/dates';
 import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
 import { payerPhone, type ReceiptOffer } from '@/lib/messages';
 import { toInvoiceView, type InvoiceView } from '@/lib/invoice';
 import { receiptOffer } from '@/lib/receiptOffer';
+import { cleanContactName, normPhone, rankClients, TREATMENT_ITEM_ID, TREATMENT_LINE, type TreatmentCandidate } from '@/lib/treatments';
 
 // ---------- helpers ----------
 
@@ -1313,5 +1314,106 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
     return { ok: true, id: doc.id, number: doc.number, warning, offer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
+  }
+}
+
+// ---------- טיפולים (treatments): Morning only ----------
+
+export type TreatmentScan =
+  | {
+      ok: true;
+      name: string;
+      phone: string; // from the contact card, display form; '' = none
+      amount: number | null;
+      date: string;
+      method: PaymentMethod;
+      reference: string;
+      candidates: TreatmentCandidate[];
+      searchError?: string;
+    }
+  | { ok: false; error: string };
+
+/** Reads the payment (and the contact card, when given) and looks the client up in Morning. Writes nothing. */
+export async function scanTreatment(payment: { base64: string; mime: string }, contact: { base64: string; mime: string } | null): Promise<TreatmentScan> {
+  await requireAccess();
+  try {
+    const [p, c] = await Promise.all([
+      extractTreatmentPayment(payment.base64, payment.mime),
+      contact ? extractContact(contact.base64, contact.mime).catch((e) => { console.log('[treatments] contact read failed:', (e as Error).message); return null; }) : null,
+    ]);
+    const phone = normPhone(c?.phone);
+    const contactName = cleanContactName(c?.name);
+    const name = p.payerName || contactName;
+    const queries = [...new Set([name, name.split(/\s+/)[0], contactName].map((q) => (q || '').trim()).filter((q) => q.length >= 2))];
+    let hits: MorningClientHit[] = [];
+    let searchError: string | undefined;
+    if (queries.length) {
+      try {
+        hits = (await Promise.all(queries.map((q) => searchMorningClients(q)))).flat();
+      } catch (e) {
+        searchError = (e as Error).message;
+        console.log('[treatments] Morning search failed:', searchError);
+      }
+    }
+    return {
+      ok: true, name, phone,
+      amount: p.amount, date: p.date || todayISO(), method: p.method, reference: p.reference || '',
+      candidates: rankClients(hits, phone), searchError,
+    };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+export type TreatmentInput = {
+  clientId: string | null; // null = create a new client
+  name: string;
+  phone: string;
+  addPhone: boolean; // existing client without a phone: add this one
+  amount: number;
+  date: string;
+  method: PaymentMethod;
+  reference: string;
+};
+
+/** Creates the client if needed, adds the phone if asked, then issues the receipt for one treatment. */
+/** clientId on a failure = the client was opened in Morning before the receipt failed: retry with it, not a second new one. */
+export type TreatmentResult = Extract<CommitResult, { ok: true }> | { ok: false; error: string; clientId?: string };
+
+export async function commitTreatment(input: TreatmentInput): Promise<TreatmentResult> {
+  await requireAccess();
+  const name = input.name.trim();
+  const phone = normPhone(input.phone);
+  if (!(input.amount > 0)) return { ok: false, error: 'חסר סכום' };
+  if (!input.clientId && !name) return { ok: false, error: 'חסר שם ללקוח/ה החדש/ה' };
+  let clientId = input.clientId;
+  let warning: string | undefined;
+  try {
+    if (!clientId) {
+      clientId = await createMorningClient({ name, phone: phone || undefined }, { source: 'treatments', summary: name });
+    } else if (input.addPhone && phone) {
+      try {
+        await updateMorningClient(clientId, { phone }, { source: 'treatments', payerId: clientId, summary: `טלפון: ${phone}` });
+      } catch (e) {
+        warning = `לא הוספתי את הטלפון ב-Morning: ${(e as Error).message}`;
+      }
+    }
+  } catch (e) {
+    return { ok: false, error: `לא הצלחתי לפתוח לקוח/ה ב-Morning — ${(e as Error).message}` };
+  }
+  try {
+    const doc = await createReceipt({
+      clientId, date: input.date || todayISO(), method: input.method, amount: input.amount,
+      lines: [{ description: TREATMENT_LINE, price: input.amount, itemId: TREATMENT_ITEM_ID }],
+    }, {
+      source: 'treatments', payerId: clientId, summary: `${TREATMENT_LINE} · ${name}`,
+      payment: { paid_at: input.date || null, raw_name: name || null, amount: input.amount, method: input.method, note: null, reference: input.reference || null, allocations: [] },
+    });
+    const offer = await receiptOffer(clientId, doc);
+    revalidatePath('/', 'layout');
+    return { ok: true, id: doc.id, number: doc.number, warning, offer };
+  } catch (e) {
+    const opened = input.clientId ? '' : ' (הלקוח/ה כבר נפתח/ה ב-Morning)';
+    return { ok: false, error: `לא הצלחתי להפיק חשבונית${opened}: ${(e as Error).message}`, clientId };
   }
 }

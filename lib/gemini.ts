@@ -137,6 +137,73 @@ export async function extractPaymentsDebug(base64: string, mimeType: string): Pr
   return { payments, raw: res.text || '', model: modelId() };
 }
 
+// ---------- treatments (טיפולים): a payment and an optional contact card ----------
+
+export type TreatmentPayment = {
+  amount: number | null;
+  date: string | null; // YYYY-MM-DD
+  payerName: string | null;
+  method: PaymentMethod;
+  reference: string | null;
+};
+
+const TREATMENT_PROMPT = `זהו צילום מסך של אישור תשלום (ביט, פייבוקס, העברה בנקאית או אחר) שמטופל/ת שלח/ה למטפלת (${OWNER_NAMES.join(' / ')}) עבור טיפול.
+אם בתמונה יש יותר מתשלום נכנס אחד, החזירי את הראשון (העליון). אם שדה לא מופיע, החזירי null.
+- amount: הסכום ששולם, מספר בלבד (בשקלים, חיובי)
+- date: תאריך התשלום בפורמט YYYY-MM-DD. בצילומים ישראליים התאריך כתוב DD/MM/YYYY או DD.MM.YYYY (יום לפני חודש!). למשל 02.11.2026 → "2026-11-02". לעולם אל תחליפי בין יום לחודש. אם השנה חסרה, השתמשי בשנה הנוכחית: ${new Date().getFullYear()}
+- payerName: שם השולח/ת, מהכותרת מעל הסכום אחרי "העברה מ" / "התקבל מ" / "מאת" (בלי מילת היחס, למשל "העברה ממיכל לוי" → "מיכל לוי"), או מהשורה "הועבר על ידי". השדות "הועבר אל" ו-"עבור <טלפון>" הם המקבלת (${OWNER_NAMES.join(' / ')}) — לעולם לא payerName. אם השם כתוב באנגלית, תעתקי אותו לעברית ("Rami Meiron" → "רמי מירון").
+- method: paybox, bit, bank (העברה בנקאית), cash, credit או other
+- reference: מספר אישור / אסמכתא / מזהה העברה, אם יש`;
+
+const CONTACT_PROMPT = `זהו צילום מסך של כרטיס איש קשר (וואטסאפ או אנשי הקשר בטלפון).
+- name: השם כפי שהוא מופיע בכרטיס
+- phone: מספר הטלפון הראשון בכרטיס, כפי שהוא כתוב (למשל "+972 50-444-4040")
+אם שדה לא מופיע, החזירי null.`;
+
+async function readImage(base64: string, mimeType: string, prompt: string, schema: Record<string, unknown>, tag: string): Promise<Record<string, unknown>> {
+  const res = await client().models.generateContent({
+    model: modelId(),
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: base64 } }, { text: prompt }] }],
+    config: { responseMimeType: 'application/json', responseSchema: schema as any },
+  });
+  console.log(`[treatments] ${tag} (${modelId()}) raw answer:`, res.text);
+  const parsed = JSON.parse(res.text || '{}');
+  return parsed && typeof parsed === 'object' ? parsed : {};
+}
+
+const strOrNull = (v: unknown) => (v == null || String(v).trim() === '' ? null : String(v).trim());
+
+export async function extractTreatmentPayment(base64: string, mimeType: string): Promise<TreatmentPayment> {
+  const p = await readImage(base64, mimeType, TREATMENT_PROMPT, {
+    type: Type.OBJECT,
+    properties: {
+      amount: { type: Type.NUMBER, nullable: true },
+      date: { type: Type.STRING, nullable: true },
+      payerName: { type: Type.STRING, nullable: true },
+      method: { type: Type.STRING, enum: [...METHODS] },
+      reference: { type: Type.STRING, nullable: true },
+    },
+    required: ['amount', 'payerName', 'method'],
+  }, 'payment');
+  const date = strOrNull(p.date);
+  return {
+    amount: p.amount != null && Number.isFinite(Number(p.amount)) ? Number(p.amount) : null,
+    date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+    payerName: strOrNull(p.payerName),
+    method: (METHODS as readonly string[]).includes(String(p.method)) ? (p.method as PaymentMethod) : 'other',
+    reference: strOrNull(p.reference),
+  };
+}
+
+export async function extractContact(base64: string, mimeType: string): Promise<{ name: string | null; phone: string | null }> {
+  const p = await readImage(base64, mimeType, CONTACT_PROMPT, {
+    type: Type.OBJECT,
+    properties: { name: { type: Type.STRING, nullable: true }, phone: { type: Type.STRING, nullable: true } },
+    required: ['name', 'phone'],
+  }, 'contact');
+  return { name: strOrNull(p.name), phone: strOrNull(p.phone) };
+}
+
 // ---------- registration text (new customer) ----------
 
 export type ExtractedRegistration = {

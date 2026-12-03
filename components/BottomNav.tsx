@@ -10,7 +10,7 @@ export function BottomNav() {
   // full-screen forms with their own bottom bar
   if (path === '/children/new') return null;
   return (
-    <nav aria-label="ניווט ראשי" className="md:hidden fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 bg-white border-t border-line px-1 pt-1.5 pb-[max(12px,env(safe-area-inset-bottom))]">
+    <nav aria-label="ניווט ראשי" className="md:hidden fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 bg-white border-t border-line px-1 pt-1.5 pb-[max(12px,env(safe-area-inset-bottom))]">
       {NAV_ITEMS.map((it) => {
         const on = isActive(it.href, path);
         return (
