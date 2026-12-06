@@ -10,7 +10,7 @@ import type { JoinInfo } from '@/components/JoinMonth';
 import { ChildPayers, type MorningContact, type PayerContact } from '@/components/ChildPayers';
 import { PriceEdit } from '@/components/PriceEdit';
 import { StopParticipation } from '@/components/StopParticipation';
-import { BackIcon, Dot, GenderIcon, PageHeader, StatusChip } from '@/components/ui';
+import { BackIcon, Dot, GenderIcon, genderValue, PageHeader, StatusChip } from '@/components/ui';
 import { Flash } from '@/components/Flash';
 import { ReceiptOfferCard } from '@/components/ReceiptOfferCard';
 import { InvoiceLink } from '@/components/InvoiceLink';
@@ -51,6 +51,7 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
   const mp = maps(m);
   const child = mp.children.get(id);
   if (!child) notFound();
+  if ((child.gender || '') !== genderValue(child.gender)) console.log('[child page] gender stored as', JSON.stringify(child.gender), '→ shown as', JSON.stringify(genderValue(child.gender)), 'for', id);
   const showFuture = sp.future === '1';
   const charges = allCharges(m).filter((c) => c.childId === id);
   const byGroup = new Map<string, Charge[]>();
@@ -119,7 +120,8 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
               <label className="label min-w-0">שם פרטי<input name="first_name" defaultValue={child.first_name || ''} className="input" required /></label>
               <label className="label min-w-0">שם משפחה<input name="family_name" defaultValue={child.family_name || ''} className="input" /></label>
               <label className="label min-w-0">מגדר
-                <select name="gender" defaultValue={child.gender || ''} className="input"><option value="בת">בת</option><option value="בן">בן</option><option value="">לא צוין</option></select>
+                {/* the stored value mapped to an option: one that matches none made the browser show the first, "בת" */}
+                <select key={genderValue(child.gender)} name="gender" defaultValue={genderValue(child.gender)} className="input"><option value="בת">בת</option><option value="בן">בן</option><option value="">לא צוין</option></select>
               </label>
             </div>
             <ChildPayers payers={payers} payer1={child.morning_customer_id} payer2={child.morning_customer_id_2} contact={contact} />

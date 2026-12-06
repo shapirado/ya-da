@@ -72,6 +72,16 @@ export function isGirl(gender: string | null | undefined): boolean {
   return ['בת', 'נקבה', 'f', 'female', 'girl'].includes(g);
 }
 
+export function isBoy(gender: string | null | undefined): boolean {
+  const g = (gender || '').trim().toLowerCase();
+  return ['בן', 'זכר', 'm', 'male', 'boy'].includes(g);
+}
+
+/** The stored gender as the form's options: 'בת' | 'בן' | '' (not stated). */
+export function genderValue(gender: string | null | undefined): 'בת' | 'בן' | '' {
+  return isGirl(gender) ? 'בת' : isBoy(gender) ? 'בן' : '';
+}
+
 export function GenderIcon({ gender, size = 36 }: { gender: string | null | undefined; size?: number }) {
   const girl = isGirl(gender);
   return girl ? (
