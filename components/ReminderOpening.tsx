@@ -51,17 +51,17 @@ export function OpeningEditor() {
   );
 }
 
-type Msg = { name: string | null | undefined; body: string };
+type Msg = { name: string | null | undefined; body: string; campOnly?: boolean };
 
-export function ReminderText({ name, body }: Msg) {
-  return <>{composeReminder(useContext(Ctx).opening, name, body)}</>;
+export function ReminderText({ name, body, campOnly }: Msg) {
+  return <>{composeReminder(useContext(Ctx).opening, name, body, campOnly)}</>;
 }
 
-export function ReminderCopy({ name, body }: Msg) {
-  return <CopyButton text={composeReminder(useContext(Ctx).opening, name, body)} />;
+export function ReminderCopy({ name, body, campOnly }: Msg) {
+  return <CopyButton text={composeReminder(useContext(Ctx).opening, name, body, campOnly)} />;
 }
 
-export function ReminderWa({ name, body, phone, ...rest }: Msg & { phone: string | null | undefined; payerId: string; total: number; label?: string; title?: string; className?: string }) {
-  const message = composeReminder(useContext(Ctx).opening, name, body);
+export function ReminderWa({ name, body, campOnly, phone, ...rest }: Msg & { phone: string | null | undefined; payerId: string; total: number; label?: string; title?: string; className?: string }) {
+  const message = composeReminder(useContext(Ctx).opening, name, body, campOnly);
   return <WaButton {...rest} message={message} href={waLink(phone, message)} />;
 }

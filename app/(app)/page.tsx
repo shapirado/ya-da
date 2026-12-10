@@ -7,10 +7,11 @@ import { Dot, GenderIcon, Method, MethodIcon, PageHeader, PlusIcon, StatusChip, 
 import { MobileMenu } from '@/components/MobileMenu';
 import { Sheet } from '@/components/Sheet';
 import { InvoiceLink } from '@/components/InvoiceLink';
+import { RemindButton } from '@/components/RemindButton';
 import { morningConfigured } from '@/lib/morning';
 import { checkAccess } from '@/lib/auth';
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ g?: string; c?: string }> }) {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ g?: string; c?: string; f?: string }> }) {
   const sp = await searchParams;
   const [m, log, receipts, access] = await Promise.all([loadModel(), loadMorningLog(8), loadRecentPayments(6), checkAccess()]);
   const mp = maps(m);
@@ -21,6 +22,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const debts = familyDebts(m);
   const openTotal = debts.reduce((t, d) => t + d.total, 0);
   const openCount = debts.reduce((t, d) => t + d.charges.length, 0);
+  const debtPayers = new Set(debts.map((d) => d.payerId));
   const activeKids = new Set(charges.filter((c) => c.started && (!c.isClass || c.month === thisMonth)).map((c) => c.childId)).size;
 
   const groups = m.groups.map((g) => {
@@ -71,12 +73,36 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       ? { title: `הילדים ב${selCamp.name || 'קייטנה'}`, color: selCamp.color || '#8E5BD9', square: true, kids: campKids, empty: 'אין ילדים רשומים לקייטנה', paidLabel: 'שילמו במלואו' }
       : null;
 
+  // filter by payment status: a group's children by their debt in it, a camp's by the charge status
+  const kidStatus = (c: (typeof campKids)[number]) => (selGroup ? (groupDebt.has(c.childId) ? 'debt' : 'paid') : c.status);
+  const filterDefs = selGroup
+    ? [{ key: 'paid', label: 'שולם' }, { key: 'debt', label: 'עם חוב' }]
+    : [{ key: 'paid', label: 'שולם' }, { key: 'deposit', label: 'מקדמה' }, { key: 'partial', label: 'שולם חלקית' }, { key: 'unpaid', label: 'לא שולם' }];
+  const filters = sel ? filterDefs.map((d) => ({ ...d, count: sel.kids.filter((c) => kidStatus(c) === d.key).length })).filter((d) => d.count > 0) : [];
+  const fKey = filters.some((d) => d.key === sp.f) ? sp.f! : '';
+  const shown = sel ? sel.kids.filter((c) => !fKey || kidStatus(c) === fKey) : [];
+  const selParam = selGroup ? `g=${selGroup.id}` : selCamp ? `c=${selCamp.id}` : '';
+  const kidFilter = sel && sel.kids.length > 0 && filters.length > 1 && (
+    <div role="group" aria-label="סינון לפי מצב תשלום" className="flex flex-wrap gap-1.5">
+      {[{ key: '', label: 'הכל', count: sel.kids.length }, ...filters].map((d) => (
+        <Link key={d.key || 'all'} href={`/?${selParam}${d.key ? `&f=${d.key}` : ''}`} scroll={false} aria-current={fKey === d.key ? 'true' : undefined}
+          className={`chip no-underline min-h-9 px-3 ${fKey === d.key ? 'bg-accent text-white' : 'border border-line-strong bg-white text-ink'}`}>
+          {d.label} · {d.count}
+        </Link>
+      ))}
+    </div>
+  );
+
   // the selected group's/camp's children: inline panel on desktop, bottom sheet on phones
+  const anyRemind = shown.some((c) => (selGroup ? groupDebt.has(c.childId) : c.due > 0) && debtPayers.has(c.payerId || `child:${c.childId}`));
   const kidRows = sel && (
     <ul className="list-none m-0 p-0 flex flex-col">
-      {sel.kids.map((c) => {
+      {shown.map((c) => {
         const child = mp.children.get(c.childId);
         const debt = selGroup ? groupDebt.get(c.childId) : undefined;
+        // owes here, and the family has open charges the reminders page can list
+        const payerKey = c.payerId || `child:${c.childId}`;
+        const remind = (selGroup ? !!debt : c.due > 0) && debtPayers.has(payerKey);
         return (
           <li key={c.linkId} className="flex items-center gap-3 py-2.5 border-b border-[#EEEFF3]">
             <Link href={`/children/${c.childId}`} className="flex-1 min-w-0 flex items-center gap-2.5 text-ink no-underline font-medium">
@@ -92,10 +118,15 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <StatusChip status={c.status} />
               </>
             )}
+            {remind && (
+              <RemindButton payerId={payerKey} name={c.childName} />
+            )}
+            {!remind && anyRemind && <span className="w-11 flex-none" aria-hidden />}
           </li>
         );
       })}
       {!sel.kids.length && <li className="text-muted py-3">{sel.empty}</li>}
+      {sel.kids.length > 0 && !shown.length && <li className="text-muted py-3">אין ילדים במצב הזה</li>}
     </ul>
   );
   const kidSummary = sel && `${sel.kids.length} ילדים · ${sel.kids.filter((c) => c.status === 'paid').length} ${sel.paidLabel}${selGroup && groupDebt.size > 0 ? ` · ${groupDebt.size} עם חוב בחוג, סה״כ ${fmtMoney([...groupDebt.values()].reduce((t, d) => t + d.total, 0))}` : ''}`;
@@ -177,12 +208,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
               </Link>
             </div>
+            {kidFilter}
             {kidRows}
             <span className="text-[13px] text-muted">{kidSummary}</span>
           </section>
         )}
         {sel && (
-          <Sheet title={sel.title} marker={<Dot color={sel.color} size={12} square={sel.square} />} closeHref="/" footer={kidSummary}>{kidRows}</Sheet>
+          <Sheet title={sel.title} marker={<Dot color={sel.color} size={12} square={sel.square} />} closeHref="/" footer={kidSummary}>{kidFilter && <div className="pt-1 pb-2">{kidFilter}</div>}{kidRows}</Sheet>
         )}
         {/* family debts: desktop shows them unless a group/camp panel is open; phones always (the panel is a sheet) */}
         <section aria-labelledby="debt-h" className={`card flex-[2_1_340px] min-w-0 flex-col gap-3 ${sel ? 'flex md:hidden' : 'flex'}`}>

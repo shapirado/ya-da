@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanContactName, normPhone, phoneDigits, rankClients } from './treatments.ts';
+import { cleanContactName, normPhone, phoneDigits, rankClients, treatmentQuantity, unitPriceFor } from './treatments.ts';
 
 test('cleanContactName: drops the מטופל/ת tag', () => {
   assert.equal(cleanContactName('שירה מטופלת'), 'שירה');
@@ -28,4 +28,24 @@ test('rankClients: once each, phone matches first', () => {
   const r = rankClients(hits, '050-4444040');
   assert.deepEqual(r.map((c) => [c.id, c.phoneMatch]), [['b', true], ['a', false]]);
   assert.deepEqual(rankClients(hits, '').map((c) => c.phoneMatch), [false, false]);
+});
+
+test('treatmentQuantity: whole multiples of the item price', () => {
+  assert.deepEqual(treatmentQuantity(700, 350), { quantity: 2, exact: true });
+  assert.deepEqual(treatmentQuantity(350, 350), { quantity: 1, exact: true });
+  assert.deepEqual(treatmentQuantity(1050, 350), { quantity: 3, exact: true });
+});
+
+test('treatmentQuantity: anything else is one treatment at the amount paid', () => {
+  assert.deepEqual(treatmentQuantity(500, 350), { quantity: 1, exact: false });
+  assert.deepEqual(treatmentQuantity(200, 350), { quantity: 1, exact: false });
+  assert.deepEqual(treatmentQuantity(700, null), { quantity: 1, exact: false });
+  assert.deepEqual(treatmentQuantity(null, 350), { quantity: 1, exact: false });
+});
+
+test('unitPriceFor: the amount over the quantity', () => {
+  assert.equal(unitPriceFor(700, 2), 350);
+  assert.equal(unitPriceFor(500, 1), 500);
+  assert.equal(unitPriceFor(100, 3), 33.33);
+  assert.equal(unitPriceFor(100, 0), 100);
 });

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { loadModel } from '@/lib/data';
-import { allCharges, childName, fmtMoney, groupLabel, hasPayment, maps, type Charge } from '@/lib/billing';
+import { allCharges, childName, familyDebts, fmtMoney, groupLabel, hasPayment, maps, type Charge } from '@/lib/billing';
 import { monthLabel, monthStart } from '@/lib/dates';
 import { getMorningClient, morningConfigured, searchClientReceipts, type MorningClient, type ReceiptRef } from '@/lib/morning';
 import { markCharge, saveChild } from '@/app/actions';
@@ -16,6 +16,7 @@ import { ReceiptOfferCard } from '@/components/ReceiptOfferCard';
 import { InvoiceLink } from '@/components/InvoiceLink';
 import { receiptOfferFor } from '@/lib/receiptOffer';
 import { SubmitButton } from '@/components/SubmitButton';
+import { RemindButton } from '@/components/RemindButton';
 
 type Receipt = ReceiptRef;
 
@@ -74,6 +75,8 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
     });
   const contact: MorningContact | null = c1?.contactPerson ? { name: c1.contactPerson, phone: c1.mobile, email: c1.emails[1] || '' } : null;
   const thisMonth = monthStart(m.today);
+  // the family's open charges, for the WhatsApp reminder button by the name
+  const familyDebt = familyDebts(m).find((d) => d.payerId === (child.morning_customer_id || `child:${id}`));
   const hiddenFuture = charges.filter((c) => c.isClass && !c.started && !hasPayment(c)).length;
   const receipts = await loadReceipts([...new Set(charges.flatMap((c) => c.invoices))], [child.morning_customer_id, child.morning_customer_id_2]);
 
@@ -102,7 +105,7 @@ export default async function ChildPage({ params, searchParams }: { params: Prom
   return (
     <>
       <PageHeader
-        title={<span className="inline-flex items-center gap-2.5"><GenderIcon gender={child.gender} size={24} />{childName(child)}</span>}
+        title={<span className="inline-flex items-center gap-2.5"><GenderIcon gender={child.gender} size={24} />{childName(child)}{familyDebt && <RemindButton payerId={familyDebt.payerId} name={childName(child)} title={`אכין תזכורת על ${fmtMoney(familyDebt.total)}`} />}</span>}
         sub={<span className="text-[15px]">{payerNames || 'ללא משלם/ת'}</span>}
         lead={<Link href="/children" aria-label="חזרה לרשימת הילדים" className="w-11 h-11 rounded-xl flex items-center justify-center text-ink"><BackIcon /></Link>}>
         <Link href="/children" className="btn-secondary no-underline">חזרה לרשימה</Link>

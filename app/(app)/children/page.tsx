@@ -4,6 +4,7 @@ import { allCharges, childName, familyDebts, fmtMoney, groupLabel, hasPayment, i
 import { monthName, monthStart } from '@/lib/dates';
 import { normName } from '@/lib/matching';
 import { Dot, GenderIcon, PageHeader, PlusIcon } from '@/components/ui';
+import { RemindButton } from '@/components/RemindButton';
 import { Flash } from '@/components/Flash';
 import { NavSelect } from '@/components/NavSelect';
 import { LiveSearch, type Suggestion } from '@/components/LiveSearch';
@@ -139,6 +140,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
                   <span className="text-[11px] text-muted">חוב משפחתי</span>
                   {debt ? <Link href={`/reminders?p=${debt.payerId}`} className="font-bold text-[15px] text-bad no-underline">{fmtMoney(debt.total)}</Link> : <b className="text-[15px] text-muted">—</b>}
                 </span>
+                {debt && <RemindButton payerId={debt.payerId} name={childName(c)} />}
               </div>
               {subs.length > 0 && (
                 <div className="flex flex-col border-t border-[#EEEFF3]">
@@ -213,7 +215,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
               );
               const tail = (
                 <>
-                  <td className="td align-top" rowSpan={span}>{debt ? <Link href={`/reminders?p=${debt.payerId}`} className="font-semibold text-bad no-underline" title={debt.charges.map((x) => `${x.childFirst} · ${x.label}`).join('\n')}>{fmtMoney(debt.total)}</Link> : <span className="text-muted">—</span>}</td>
+                  <td className="td align-top" rowSpan={span}>{debt ? <span className="inline-flex items-center gap-2.5"><Link href={`/reminders?p=${debt.payerId}`} className="font-semibold text-bad no-underline" title={debt.charges.map((x) => `${x.childFirst} · ${x.label}`).join('\n')}>{fmtMoney(debt.total)}</Link><RemindButton payerId={debt.payerId} name={childName(c)} /></span> : <span className="text-muted">—</span>}</td>
                   <td className="td align-top" rowSpan={span}><Link href={`/children/${c.id}`} aria-label={`עריכת ${childName(c)}`} title={`אפתח את ${c.first_name || ''} לעריכה — כולל הפסקת השתתפות`} className="w-11 h-11 rounded-xl border border-line bg-white text-ink flex items-center justify-center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><path d="M4 20h4L19 9l-4-4L4 16z" /></svg></Link></td>
                 </>
               );

@@ -53,3 +53,9 @@ test('composeReminder edited opening fills every {שם} and keeps the details', 
 test('composeReminder empty opening leaves only the details', () => {
   assert.equal(composeReminder('  \n', 'אור', body), body);
 });
+
+test('composeReminder: camps only drop "חוג אומנות, " from the opening', () => {
+  assert.equal(composeReminder(DEFAULT_OPENING, 'ספיר', body, true), `היי ספיר, 🙋‍♀️\n🌈תזכורת תשלום לסטודיו ידיים:\n\n${body}`);
+  assert.equal(composeReminder(DEFAULT_OPENING, 'ספיר', body, false), `היי ספיר, 🙋‍♀️\n🌈תזכורת תשלום לחוג אומנות, סטודיו ידיים:\n\n${body}`);
+  assert.equal(composeReminder('שלום {שם}', 'ספיר', body, true), `שלום ספיר\n\n${body}`); // an edited opening without it is left alone
+});

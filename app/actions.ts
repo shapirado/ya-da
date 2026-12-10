@@ -7,14 +7,14 @@ import { requireAccess } from '@/lib/auth';
 import { addAlias, loadAliases, loadModel, loadPaymentLog, loadSettings, P_EMAILS, P_PHONE, removeAlias } from '@/lib/data';
 import { allCharges, allocate, childName, familyDebts, groupLabel, isClass, openCharges, round2, statusFor, type Charge, type Model } from '@/lib/billing';
 import { rankPayers, normName, sameFirstName, splitSender } from '@/lib/matching';
-import { activityLabels, createMorningClient, createReceipt, getDocument, getMorningClient, updateMorningClient, morningConfigured, searchMorningClients, searchMorningItems, testMorningConnection, type MorningClientHit, type MorningItemHit, type MorningTestResult } from '@/lib/morning';
+import { activityLabels, createMorningClient, createReceipt, getDocument, getMorningClient, getMorningItemPrice, updateMorningClient, morningConfigured, searchMorningClients, searchMorningItems, testMorningConnection, type MorningClientHit, type MorningItemHit, type MorningTestResult } from '@/lib/morning';
 import { extractContact, extractPaymentsDebug, extractRegistration, extractTreatmentPayment, type ExtractedPayment, type ExtractedRegistration } from '@/lib/gemini';
 import { addMonths, fmtDate, joinMonthPrice, monthEnd, monthLabel, monthStart, monthsBetween, todayISO } from '@/lib/dates';
 import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
 import { payerPhone, type ReceiptOffer } from '@/lib/messages';
 import { toInvoiceView, type InvoiceView } from '@/lib/invoice';
 import { receiptOffer } from '@/lib/receiptOffer';
-import { cleanContactName, normPhone, rankClients, TREATMENT_ITEM_ID, TREATMENT_LINE, type TreatmentCandidate } from '@/lib/treatments';
+import { cleanContactName, normPhone, rankClients, treatmentQuantity, TREATMENT_ITEM_ID, TREATMENT_LINE, unitPriceFor, type TreatmentCandidate } from '@/lib/treatments';
 
 // ---------- helpers ----------
 
@@ -1330,6 +1330,8 @@ export type TreatmentScan =
       reference: string;
       candidates: TreatmentCandidate[];
       searchError?: string;
+      itemPrice: number | null; // "טיפול שיאצו" in Morning now; null = couldn't be read
+      quantity: number; // treatments the amount covers at that price (1 when it doesn't divide evenly)
     }
   | { ok: false; error: string };
 
@@ -1337,9 +1339,10 @@ export type TreatmentScan =
 export async function scanTreatment(payment: { base64: string; mime: string }, contact: { base64: string; mime: string } | null): Promise<TreatmentScan> {
   await requireAccess();
   try {
-    const [p, c] = await Promise.all([
+    const [p, c, itemPrice] = await Promise.all([
       extractTreatmentPayment(payment.base64, payment.mime),
       contact ? extractContact(contact.base64, contact.mime).catch((e) => { console.log('[treatments] contact read failed:', (e as Error).message); return null; }) : null,
+      getMorningItemPrice(TREATMENT_ITEM_ID).catch((e) => { console.log('[treatments] item price failed:', (e as Error).message); return null; }),
     ]);
     const phone = normPhone(c?.phone);
     const contactName = cleanContactName(c?.name);
@@ -1359,6 +1362,7 @@ export async function scanTreatment(payment: { base64: string; mime: string }, c
       ok: true, name, phone,
       amount: p.amount, date: p.date || todayISO(), method: p.method, reference: p.reference || '',
       candidates: rankClients(hits, phone), searchError,
+      itemPrice, quantity: treatmentQuantity(p.amount, itemPrice).quantity,
     };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -1370,7 +1374,8 @@ export type TreatmentInput = {
   name: string;
   phone: string;
   addPhone: boolean; // existing client without a phone: add this one
-  amount: number;
+  amount: number; // the total paid
+  quantity: number; // treatments; the line's unit price is amount / quantity
   date: string;
   method: PaymentMethod;
   reference: string;
@@ -1385,6 +1390,9 @@ export async function commitTreatment(input: TreatmentInput): Promise<TreatmentR
   const name = input.name.trim();
   const phone = normPhone(input.phone);
   if (!(input.amount > 0)) return { ok: false, error: 'חסר סכום' };
+  const quantity = Number.isInteger(input.quantity) && input.quantity >= 1 ? input.quantity : 1;
+  const unit = unitPriceFor(input.amount, quantity);
+  if (Math.abs(unit * quantity - input.amount) > 0.005) return { ok: false, error: `${input.amount} ₪ לא מתחלק שווה ל-${quantity} טיפולים` };
   if (!input.clientId && !name) return { ok: false, error: 'חסר שם ללקוח/ה החדש/ה' };
   let clientId = input.clientId;
   let warning: string | undefined;
@@ -1404,9 +1412,9 @@ export async function commitTreatment(input: TreatmentInput): Promise<TreatmentR
   try {
     const doc = await createReceipt({
       clientId, date: input.date || todayISO(), method: input.method, amount: input.amount,
-      lines: [{ description: TREATMENT_LINE, price: input.amount, itemId: TREATMENT_ITEM_ID }],
+      lines: [{ description: TREATMENT_LINE, price: unit, quantity, itemId: TREATMENT_ITEM_ID }],
     }, {
-      source: 'treatments', payerId: clientId, summary: `${TREATMENT_LINE} · ${name}`,
+      source: 'treatments', payerId: clientId, summary: `${TREATMENT_LINE}${quantity > 1 ? ` ×${quantity}` : ''} · ${name}`,
       payment: { paid_at: input.date || null, raw_name: name || null, amount: input.amount, method: input.method, note: null, reference: input.reference || null, allocations: [] },
     });
     const offer = await receiptOffer(clientId, doc);

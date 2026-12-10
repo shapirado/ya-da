@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { commitTreatment, scanTreatment, type TreatmentResult } from '@/app/actions';
 import type { PaymentMethod } from '@/lib/types';
 import type { TreatmentCandidate } from '@/lib/treatments';
-import { TREATMENT_LINE } from '@/lib/treatments';
+import { TREATMENT_LINE, treatmentQuantity, unitPriceFor } from '@/lib/treatments';
 import { MethodIcon, METHOD_LABEL, Notice } from './ui';
 import { DateField } from './DateField';
 import { InvoiceLink } from './InvoiceLink';
@@ -37,6 +37,8 @@ export function TreatmentScanner() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [amount, setAmount] = useState('');
+  const [quantity, setQuantity] = useState('1');
+  const [itemPrice, setItemPrice] = useState<number | null>(null);
   const [date, setDate] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('bit');
   const [reference, setReference] = useState('');
@@ -79,6 +81,8 @@ export function TreatmentScanner() {
     setName(res.name);
     setPhone(res.phone);
     setAmount(res.amount != null ? String(res.amount) : '');
+    setQuantity(String(res.quantity));
+    setItemPrice(res.itemPrice);
     setDate(res.date);
     setMethod(res.method);
     setReference(res.reference);
@@ -102,6 +106,7 @@ export function TreatmentScanner() {
       phone,
       addPhone: !!picked && !picked.phone && addPhone,
       amount: Number(amount) || 0,
+      quantity: Math.max(1, Math.floor(Number(quantity) || 1)),
       date,
       method,
       reference,
@@ -130,7 +135,7 @@ export function TreatmentScanner() {
       <div className="flex flex-col gap-4 max-w-[760px]">
         <div className="card flex flex-col gap-3">
           <p role="status" className="m-0 text-ok font-semibold">
-            הופקה חשבונית {result.number ? <InvoiceLink id={result.id}>{result.number}</InvoiceLink> : ''} · {money(Number(amount) || 0)}
+            הופקה חשבונית {result.number ? <InvoiceLink id={result.id}>{result.number}</InvoiceLink> : ''} · {Number(quantity) > 1 ? `${quantity} טיפולים · ` : ''}{money(Number(amount) || 0)}
           </p>
           {result.warning && <Notice tone="warn">{result.warning}</Notice>}
           {result.offer && <ReceiptOfferCard offer={result.offer} />}
@@ -155,7 +160,11 @@ export function TreatmentScanner() {
   if (phase === 'review' || phase === 'saving') {
     const picked = candidates.find((c) => c.id === choice) || null;
     const amt = Number(amount) || 0;
-    const ready = !!choice && amt > 0 && !!date && (choice !== NEW || !!name.trim());
+    const qty = Math.max(1, Math.floor(Number(quantity) || 1));
+    const unit = unitPriceFor(amt, qty);
+    const splits = Math.abs(unit * qty - amt) <= 0.005;
+    const fit = treatmentQuantity(amt, itemPrice);
+    const ready = !!choice && amt > 0 && splits && !!date && (choice !== NEW || !!name.trim());
     return (
       <div className="flex flex-wrap gap-5 items-start">
         <section className="card flex-[1_1_360px] min-w-0 flex flex-col gap-3" aria-labelledby="t-pay">
@@ -169,7 +178,17 @@ export function TreatmentScanner() {
           </div>
           <label className="flex items-center gap-2.5 text-sm"><span className="w-[72px] text-muted flex-none">שם</span><input value={name} onChange={(e) => setName(e.target.value)} className="input" /></label>
           <label className="flex items-center gap-2.5 text-sm"><span className="w-[72px] text-muted flex-none">טלפון</span><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" dir="ltr" className="input text-right" /></label>
-          <label className="flex items-center gap-2.5 text-sm"><span className="w-[72px] text-muted flex-none">סכום</span><input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" className="input" /></label>
+          <label className="flex items-center gap-2.5 text-sm"><span className="w-[72px] text-muted flex-none">סכום</span><input value={amount} onChange={(e) => { setAmount(e.target.value); setQuantity(String(treatmentQuantity(Number(e.target.value) || 0, itemPrice).quantity)); }} inputMode="decimal" className="input" /></label>
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2.5 text-sm">
+              <span className="w-[72px] text-muted flex-none">טיפולים</span>
+              <input value={quantity} onChange={(e) => setQuantity(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className="input !w-20" aria-label="מספר טיפולים" />
+              <span className="text-muted">× {money(unit)}</span>
+            </label>
+            {!splits && <p role="alert" className="m-0 ms-[82px] text-xs text-bad">{money(amt)} לא מתחלק שווה ל-{qty} טיפולים</p>}
+            {splits && amt > 0 && itemPrice && !fit.exact && <p className="m-0 ms-[82px] text-xs text-warn">הסכום לא מתחלק במחיר הטיפול ב-Morning ({money(itemPrice)}) — טיפול אחד בסכום ששולם</p>}
+            {amt > 0 && itemPrice == null && <p className="m-0 ms-[82px] text-xs text-muted">לא הצלחתי לקרוא את מחיר הטיפול מ-Morning — בדקי את מספר הטיפולים</p>}
+          </div>
           <label className="flex items-center gap-2.5 text-sm"><span className="w-[72px] text-muted flex-none">תאריך</span><DateField value={date} onChange={setDate} allowClear={false} className="flex-1" ariaLabel="תאריך" /></label>
           <div role="radiogroup" aria-label="אמצעי תשלום" className="flex items-start gap-2.5 text-sm">
             <span className="w-[72px] text-muted flex-none pt-3">אמצעי</span>
@@ -212,7 +231,7 @@ export function TreatmentScanner() {
           )}
 
           <div className="border border-line rounded-[14px] p-4 flex flex-col gap-2 bg-[#FBFBFC] text-sm">
-            <div className="flex justify-between gap-2 py-1.5 border-b border-[#EEEFF3]"><span>{TREATMENT_LINE}</span><b>{money(amt)}</b></div>
+            <div className="flex justify-between gap-2 py-1.5 border-b border-[#EEEFF3]"><span>{TREATMENT_LINE}{qty > 1 ? ` · ${qty} × ${money(unit)}` : ''}</span><b>{money(amt)}</b></div>
             <div className="flex justify-between items-center text-muted"><span>אמצעי תשלום</span><span className="inline-flex items-center gap-1.5"><MethodIcon method={method} size={18} />{METHOD_LABEL[method] || method} · {date.split('-').reverse().join('/')}</span></div>
           </div>
           {error && <p role="alert" className="m-0 text-bad text-sm">{error}</p>}

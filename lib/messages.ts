@@ -22,9 +22,16 @@ export function reminderBody(d: FamilyDebt): string {
   ].join('\n');
 }
 
-/** One personal message per family: the opening with the payer's name, a blank line, then the details. */
-export function composeReminder(opening: string, payerName: string | null | undefined, body: string): string {
-  const head = opening.split('{שם}').join(firstName(payerName)).trim();
+/** Said only of classes: dropped from the opening when every open charge is a camp. */
+export const CLASS_PHRASE = 'חוג אומנות, ';
+
+/**
+ * One personal message per family: the opening with the payer's name, a blank line, then the details.
+ * campOnly: the family owes for camps only, so "לחוג אומנות, סטודיו ידיים" reads "לסטודיו ידיים".
+ */
+export function composeReminder(opening: string, payerName: string | null | undefined, body: string, campOnly = false): string {
+  const text = campOnly ? opening.split(CLASS_PHRASE).join('') : opening;
+  const head = text.split('{שם}').join(firstName(payerName)).trim();
   return head ? `${head}\n\n${body}` : body;
 }
 

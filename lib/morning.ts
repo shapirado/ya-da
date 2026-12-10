@@ -205,6 +205,14 @@ export async function searchMorningClients(name: string): Promise<MorningClientH
 
 export type MorningItemHit = { id: string; name: string; price: number | null };
 
+/** One catalogue item's current price (VAT included, as the items list shows it); null when it has none. */
+export async function getMorningItemPrice(id: string): Promise<number | null> {
+  const i = await get<any>(`/items/${encodeURIComponent(id)}`);
+  console.log('[morning item] fields:', Object.keys(i || {}).join(','));
+  const p = Number(i?.price);
+  return Number.isFinite(p) && p > 0 ? p : null;
+}
+
 /** Searches catalogue items by name. */
 export async function searchMorningItems(name: string): Promise<MorningItemHit[]> {
   const body = await call<any>('/items/search', { name, page: 1, pageSize: 25 });
@@ -238,7 +246,8 @@ function paymentRow(method: PaymentMethod, price: number, date: string) {
   }
 }
 
-export type IncomeLine = { description: string; price: number; itemId?: string | null };
+/** price is per unit; quantity defaults to 1. */
+export type IncomeLine = { description: string; price: number; quantity?: number; itemId?: string | null };
 
 export type MorningDocument = { id: string; number: string | null; url: string | null };
 
@@ -263,7 +272,7 @@ export async function createReceipt(input: {
     client: { id: input.clientId },
     income: input.lines.map((l) => ({
       description: l.description,
-      quantity: 1,
+      quantity: l.quantity && l.quantity > 0 ? l.quantity : 1,
       price: l.price,
       currency: 'ILS',
       vatType: 1, // prices parents pay include VAT

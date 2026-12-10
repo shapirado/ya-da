@@ -36,3 +36,20 @@ export function rankClients(hits: { id: string; name: string; phone: string; ema
   }
   return out.sort((a, b) => Number(b.phoneMatch) - Number(a.phoneMatch));
 }
+
+/**
+ * How many treatments a payment covers, from the item's price in Morning: ₪700 at ₪350 → 2.
+ * exact false = the amount doesn't divide evenly (or no price): one treatment at the amount paid.
+ */
+export function treatmentQuantity(amount: number | null, unitPrice: number | null): { quantity: number; exact: boolean } {
+  if (!amount || amount <= 0 || !unitPrice || unitPrice <= 0) return { quantity: 1, exact: false };
+  const q = amount / unitPrice;
+  const n = Math.round(q);
+  return n >= 1 && Math.abs(q - n) < 1e-6 ? { quantity: n, exact: true } : { quantity: 1, exact: false };
+}
+
+/** The invoice line's unit price: the amount split evenly over the quantity, to the agora. */
+export function unitPriceFor(amount: number, quantity: number): number {
+  const q = quantity >= 1 ? Math.floor(quantity) : 1;
+  return Math.round((amount / q) * 100) / 100;
+}
