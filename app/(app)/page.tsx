@@ -1,5 +1,9 @@
 import Link from 'next/link';
-import { loadModel, loadMorningLog, loadRecentPayments } from '@/lib/data';
+import { loadModel, loadMorningLog, loadRecentPayments, loadReminderLog } from '@/lib/data';
+import { addDays } from '@/lib/reminders';
+import { familyReminders } from '@/lib/reminderList';
+import { ReminderCopy, ReminderOpening, ReminderText, ReminderWa } from '@/components/ReminderOpening';
+import { ReminderConfirm } from '@/components/ReminderConfirm';
 import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
 import type { MorningLogRow } from '@/lib/types';
@@ -11,7 +15,7 @@ import { RemindButton } from '@/components/RemindButton';
 import { morningConfigured } from '@/lib/morning';
 import { checkAccess } from '@/lib/auth';
 
-export default async function Dashboard({ searchParams }: { searchParams: Promise<{ g?: string; c?: string; f?: string }> }) {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<DashSP> }) {
   const sp = await searchParams;
   const [m, log, receipts, access] = await Promise.all([loadModel(), loadMorningLog(8), loadRecentPayments(6), checkAccess()]);
   const mp = maps(m);
@@ -23,6 +27,21 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const openTotal = debts.reduce((t, d) => t + d.total, 0);
   const openCount = debts.reduce((t, d) => t + d.charges.length, 0);
   const debtPayers = new Set(debts.map((d) => d.payerId));
+
+  // reminders: where each owing family stands, and the family whose message is open (?w=)
+  const remLog = await loadReminderLog(addDays(m.today, -60));
+  const rem = new Map(familyReminders(m, remLog.byPayer).map((x) => [x.d.payerId, x]));
+  const msg = sp.w ? rem.get(sp.w) : undefined;
+  const remKey = sp.r === 'due' || sp.r === 'sent' ? sp.r : '';
+  const remCount = (st: 'due' | 'sent') => [...rem.values()].filter((x) => x.due.state === st).length;
+  const shownDebts = remKey ? debts.filter((d) => rem.get(d.payerId)?.due.state === remKey) : debts;
+  /** dashboard URL keeping the reminder filter; patch sets or clears (undefined) params */
+  const dash = (patch: DashSP) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries({ r: remKey || undefined, ...patch })) if (v) p.set(k, v);
+    return p.size ? `/?${p}` : '/';
+  };
+  const closeMsg = dash({});
   const activeKids = new Set(charges.filter((c) => c.started && (!c.isClass || c.month === thisMonth)).map((c) => c.childId)).size;
 
   const groups = m.groups.map((g) => {
@@ -47,7 +66,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     .sort((x, y) => (x.a.start_date || '').localeCompare(y.a.start_date || ''));
 
   // A clicked group card shows its children in the side panel instead of the family debts
-  const selGroup = sp.g ? m.groups.find((g) => g.id === sp.g) : undefined;
+  const selGroup = !msg && sp.g ? m.groups.find((g) => g.id === sp.g) : undefined;
   const groupKids = selGroup
     ? monthCharges
         .filter((c) => mp.activities.get(c.activityId)?.class_group_id === selGroup.id)
@@ -63,7 +82,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     }
   }
   // …and a clicked camp row shows the children registered to that camp
-  const selCamp = !selGroup && sp.c ? camps.find(({ a }) => String(a.id) === sp.c)?.a : undefined;
+  const selCamp = !msg && !selGroup && sp.c ? camps.find(({ a }) => String(a.id) === sp.c)?.a : undefined;
   const campKids = selCamp
     ? charges.filter((c) => c.activityId === selCamp.id).sort((a, b) => a.childName.localeCompare(b.childName, 'he'))
     : [];
@@ -119,7 +138,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               </>
             )}
             {remind && (
-              <RemindButton payerId={payerKey} name={c.childName} />
+              <RemindButton payerId={payerKey} name={c.childName} href={dash({ w: payerKey })} />
             )}
             {!remind && anyRemind && <span className="w-11 flex-none" aria-hidden />}
           </li>
@@ -131,8 +150,23 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   );
   const kidSummary = sel && `${sel.kids.length} ילדים · ${sel.kids.filter((c) => c.status === 'paid').length} ${sel.paidLabel}${selGroup && groupDebt.size > 0 ? ` · ${groupDebt.size} עם חוב בחוג, סה״כ ${fmtMoney([...groupDebt.values()].reduce((t, d) => t + d.total, 0))}` : ''}`;
 
+  const msgBody = msg && (
+    <div className="flex flex-col gap-3">
+      <span className="text-[13px] text-[#4A453C]">{msg.d.childFirstNames.join(', ')} · {msg.d.charges.length} חיובים · {msg.due.state === 'due' ? `לשלוח היום · ${msg.due.reason}` : msg.due.reason}</span>
+      {/* the buttons span exactly the bubble's width: WhatsApp grows, copy keeps its size */}
+      <div className="self-start max-w-[94%] flex flex-col gap-3">
+        <div className="bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} /></div>
+        <div className="flex gap-2">
+          <ReminderWa name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} phone={msg.d.payer?.phone} payerId={msg.d.payerId} total={msg.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
+          <ReminderCopy name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} />
+        </div>
+        {msg.opened && <ReminderConfirm payerId={msg.d.payerId} openedAt={msg.opened} />}
+      </div>
+    </div>
+  );
+
   return (
-    <>
+    <ReminderOpening>
       <PageHeader title="לוח בקרה" sub={`יום ${hebrewWeekday(m.today)}, ${fmtDate(m.today)} · חודש גבייה: ${monthName(m.today)}`}
         lead={<img src="/logo.png" alt="לוגו סטודיו ידיים" className="w-11 h-11 rounded-[13px] object-cover" />}
         mobile={<>
@@ -154,15 +188,29 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M15 6l-6 6 6 6" /></svg>
       </Link>
 
-      <section aria-label="מדדים" className="grid gap-2.5 md:gap-3 grid-cols-2 md:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
+      <section aria-label="מדדים" className={`grid gap-2.5 md:gap-3 grid-cols-2 ${msg ? 'md:grid-cols-5' : 'md:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]'}`}>
         <Kpi label={`נגבה ב${monthName(m.today)}`} value={fmtMoney(collected)} sub={`${monthCharges.filter((c) => c.status === 'paid').length} מתוך ${monthCharges.length} חיובי חוג`} tone="text-ok" />
-        <Kpi label="חוב פתוח" value={fmtMoney(openTotal)} sub={`${debts.length} משפחות · ${openCount} חיובים`} tone="text-bad" />
+        <Kpi label="חוב פתוח" value={fmtMoney(openTotal)} sub={`${debts.length} משפחות · ${openCount} חיובים`} tone="text-bad"
+          href={sel ? '/' : msg ? closeMsg : undefined} title="אחזור להצגת החובות לפי משפחה" />
         <Kpi label="ילדים פעילים" value={String(activeKids)} sub={`${m.groups.length} קבוצות חוג`} tone="text-muted" />
         <Kpi label="קבלות אחרונות" value={String(receipts.length)} sub={receipts[0] ? `אחרונה ${fmtDate(receipts[0].created_at.slice(0, 10))}` : 'עוד לא הפקתי'} tone="text-muted" />
+        {msg && (
+          <Link href={closeMsg} scroll={false} title="אסגור את ההודעה ואחזיר את קבוצות החוג" className="dash-tile-in hidden md:flex bg-white rounded-[18px] p-4 flex-col gap-1.5 border border-line min-w-0 no-underline text-ink hover:border-accent hover:bg-[#F7F8FF]">
+            <span className="text-sm text-muted">קבוצות החוג · {monthName(m.today)}</span>
+            <span className="flex flex-col gap-1.5 max-h-[96px] overflow-hidden">
+              {groups.map(({ g, count, paid }) => (
+                <span key={g.id} className="flex flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 text-xs font-medium truncate"><Dot color={g.color || '#5C5A66'} size={8} />{groupLabel(g)}</span>
+                  <span className="h-1.5 rounded bg-[#ECEDF2] overflow-hidden flex"><span className="h-1.5" style={{ width: count ? `${(paid / count) * 100}%` : 0, background: g.color || '#5C5A66' }} /></span>
+                </span>
+              ))}
+            </span>
+          </Link>
+        )}
       </section>
 
       <div className="flex flex-wrap gap-4 items-start">
-        <section aria-labelledby="groups-h" className="card flex-[3_1_460px] min-w-0 flex flex-col gap-3.5">
+        <section aria-labelledby="groups-h" aria-hidden={msg ? true : undefined} className={`card dash-groups flex-[3_1_460px] min-w-0 flex flex-col gap-3.5 ${msg ? 'is-folded' : ''}`}>
           <div className="flex justify-between items-center gap-2 flex-wrap">
             <h2 id="groups-h" className="m-0 text-[17px] md:text-[19px]"><span className="hidden md:inline">קבוצות החוג · {monthName(m.today)}</span><span className="md:hidden">קבוצות וקייטנות</span></h2>
             <Link href="/activities" className="hidden md:inline text-sm">ניהול פעילויות</Link>
@@ -217,27 +265,57 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <Sheet title={sel.title} marker={<Dot color={sel.color} size={12} square={sel.square} />} closeHref="/" footer={kidSummary}>{kidFilter && <div className="pt-1 pb-2">{kidFilter}</div>}{kidRows}</Sheet>
         )}
         {/* family debts: desktop shows them unless a group/camp panel is open; phones always (the panel is a sheet) */}
-        <section aria-labelledby="debt-h" className={`card flex-[2_1_340px] min-w-0 flex-col gap-3 ${sel ? 'flex md:hidden' : 'flex'}`}>
+        <section aria-labelledby="debt-h" className={`card dash-debts min-w-0 flex-col gap-3 ${msg ? 'flex-[3_1_460px]' : 'flex-[2_1_340px]'} ${sel ? 'flex md:hidden' : 'flex'}`}>
           <div className="flex justify-between items-center gap-2">
             <h2 id="debt-h" className="m-0 text-[17px] md:text-[19px]">חובות לפי משפחה</h2>
             {debts.length > 0 && <span className="chip bg-bad-soft text-bad">{debts.length} משפחות · {fmtMoney(openTotal)}</span>}
           </div>
-          <ul className="list-none m-0 p-0 flex flex-col">
-            {debts.slice(0, 6).map((d) => (
-              <li key={d.payerId} className="flex items-center gap-3 py-2.5 border-b border-[#EEEFF3]">
+          {debts.length > 0 && (
+            <div role="group" aria-label="סינון לפי מצב התזכורת" className="flex flex-wrap gap-1.5">
+              {[{ key: '', label: 'הכל', count: debts.length }, { key: 'due', label: 'לשלוח תזכורת', count: remCount('due') }, { key: 'sent', label: 'נשלחה תזכורת', count: remCount('sent') }].map((d) => (
+                <Link key={d.key || 'all'} href={dash({ r: d.key || undefined, w: sp.w })} scroll={false} aria-current={remKey === d.key ? 'true' : undefined}
+                  className={`chip no-underline min-h-9 px-3 ${remKey === d.key ? 'bg-accent text-white' : 'border border-line-strong bg-white text-ink'}`}>
+                  {d.label} · {d.count}
+                </Link>
+              ))}
+            </div>
+          )}
+          {/* every family; the list scrolls past about six rows */}
+          <ul className="list-none m-0 p-0 flex flex-col max-h-[420px] overflow-y-auto overscroll-contain" tabIndex={0} aria-label="משפחות עם חוב">
+            {shownDebts.map((d) => {
+              const r = rem.get(d.payerId);
+              const on = msg?.d.payerId === d.payerId;
+              return (
+              <li key={d.payerId} aria-current={on ? 'true' : undefined} className={`relative flex items-center gap-3 py-2.5 border-b border-[#EEEFF3] hover:bg-page ${on ? 'bg-[#F7F8FF] rounded-xl px-2' : ''}`}>
                 <span className="flex gap-0.5 flex-none">{[...new Set(d.charges.map((c) => c.color))].map((c) => <span key={c} className="w-1.5 md:w-2 h-7 md:h-[22px] rounded" style={{ background: c }} />)}</span>
-                <span className="flex-1 min-w-0 flex flex-col">
+                <Link href={`/children?p=${encodeURIComponent(d.payerId)}`} title="אציג את הילדים של המשפחה" className="flex-1 min-w-0 flex flex-col text-ink no-underline after:absolute after:inset-0 after:content-['']">
                   <span className="font-medium">{d.payer?.name || 'ללא משלם'}</span>
                   <span className="text-xs md:text-[13px] text-muted">{d.childFirstNames.join(', ')} · {d.charges.length} חיובים</span>
-                </span>
+                </Link>
+                {r && <RemState r={r} />}
                 <b>{fmtMoney(d.total)}</b>
-                <Link href={`/reminders?p=${d.payerId}`} aria-label={`תזכורת ל${d.payer?.name || ''}`} title="אכין הודעה מרוכזת" className="w-11 h-11 rounded-xl bg-ok-soft text-wa flex items-center justify-center"><WhatsAppIcon size={20} /></Link>
+                <Link href={on ? closeMsg : dash({ w: d.payerId })} scroll={false} aria-label={`תזכורת ל${d.payer?.name || ''}`} title={on ? 'אסגור את ההודעה' : 'אציג את ההודעה המרוכזת'}
+                  className={`relative z-10 w-11 h-11 flex-none rounded-xl flex items-center justify-center ${on ? 'bg-wa text-white' : 'bg-ok-soft text-wa'}`}><WhatsAppIcon size={20} /></Link>
               </li>
-            ))}
+              );
+            })}
             {!debts.length && <li className="text-muted py-3">אין חובות פתוחים — כולם שילמו</li>}
+            {debts.length > 0 && !shownDebts.length && <li className="text-muted py-3">אין משפחות במצב הזה</li>}
           </ul>
           {debts.length > 0 && <Link href="/reminders" className="btn-wa no-underline">הכנת תזכורות לכל {debts.length} המשפחות</Link>}
         </section>
+        {msg && (
+          <section aria-labelledby="msg-h" className="dash-msg-in flex-[2_1_340px] min-w-0 rounded-[18px] p-5 bg-[#ECE5DA] hidden md:flex flex-col gap-3 md:sticky md:top-4">
+            <div className="flex justify-between items-center gap-2">
+              <h2 id="msg-h" className="m-0 text-[17px] text-[#2B2722]">ההודעה ל{msg.d.payer?.name || ''}</h2>
+              <Link href={closeMsg} scroll={false} aria-label="סגירה — חזרה לקבוצות החוג" title="אסגור את ההודעה" className="w-11 h-11 rounded-xl border border-[#D8CFC2] bg-white text-ink flex items-center justify-center no-underline">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </Link>
+            </div>
+            {msgBody}
+          </section>
+        )}
+        {msg && <Sheet title={`ההודעה ל${msg.d.payer?.name || ''}`} closeHref={closeMsg}><div className="bg-[#ECE5DA] rounded-[14px] p-3">{msgBody}</div></Sheet>}
       </div>
 
       <section aria-labelledby="recent-h" className="card flex flex-col gap-3">
@@ -289,18 +367,33 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           </table>
         </div>
       </section>
-    </>
+    </ReminderOpening>
   );
 }
 
-function Kpi({ label, value, sub, tone }: { label: string; value: string; sub: string; tone: string }) {
-  return (
-    <div className="bg-white rounded-2xl md:rounded-[18px] p-3.5 md:p-5 flex flex-col gap-1 md:gap-2 border border-line min-w-0">
+type DashSP = { g?: string; c?: string; f?: string; w?: string; r?: string };
+
+/** href: the box is a link (חוב פתוח → back to the family debts after a group/camp was opened). */
+function Kpi({ label, value, sub, tone, href, title }: { label: string; value: string; sub: string; tone: string; href?: string; title?: string }) {
+  const body = (
+    <>
       <span className="text-[13px] md:text-sm text-muted">{label}</span>
       <span className="text-2xl md:text-[30px] font-bold">{value}</span>
       <span className={`text-xs md:text-[13px] ${tone}`}>{sub}</span>
-    </div>
+    </>
   );
+  const box = 'bg-white rounded-2xl md:rounded-[18px] p-3.5 md:p-5 flex flex-col gap-1 md:gap-2 border border-line min-w-0';
+  return href
+    ? <Link href={href} title={title} className={`${box} no-underline text-ink hover:border-accent hover:bg-[#F7F8FF]`}>{body}</Link>
+    : <div className={box}>{body}</div>;
+}
+
+/** The family's reminder status in the debts list: waiting for "נשלח?", due, or sent (and when). */
+function RemState({ r }: { r: ReturnType<typeof familyReminders>[number] }) {
+  if (r.opened) return <span className="chip bg-warn-soft text-warn max-md:!text-xs whitespace-nowrap" title="נפתח או הועתק ועוד לא אישרת שנשלח">נשלח?</span>;
+  if (r.due.state === 'due') return <span className="chip bg-bad-soft text-bad max-md:!text-xs whitespace-nowrap" title={r.due.reason}>לשלוח</span>;
+  if (r.due.state === 'sent') return <span className="chip bg-accent-soft text-accent-dark max-md:!text-xs whitespace-nowrap" title={r.due.nextDate ? `שוב ב-${fmtDate(r.due.nextDate)}` : ''}>נשלחה{r.due.reason.match(/\d\d\/\d\d/)?.[0] ? ` ${r.due.reason.match(/\d\d\/\d\d/)![0]}` : ''}</span>;
+  return null;
 }
 
 const ACTION_LABEL: Record<MorningLogRow['action'], string> = { create_receipt: 'קבלה', create_client: 'לקוח/ה חדש/ה', update_client: 'עדכון לקוח/ה' };

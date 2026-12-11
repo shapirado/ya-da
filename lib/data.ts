@@ -2,6 +2,7 @@
 // and a few hundred monthly rows, so computing in memory is simple and fast.
 
 import { db, fetchAll } from './supabase.ts';
+import { cleanReminderDay } from './reminders.ts';
 import { todayISO } from './dates.ts';
 import { normName } from './matching.ts';
 import type { Model } from './billing.ts';
@@ -27,8 +28,15 @@ export function toPayer(r: RawPayer): Payer {
 }
 
 export async function loadSettings(): Promise<Settings> {
-  const { data } = await db().from('settings').select('default_full_price,default_discount_price').eq('id', 'default').maybeSingle();
-  return (data as Settings) || { default_full_price: null, default_discount_price: null };
+  // '*': a column not added yet (reminder_day) must not break the prices
+  const { data, error } = await db().from('settings').select('*').eq('id', 'default').maybeSingle();
+  if (error) console.log('[settings]', error.message);
+  const row = (data || {}) as Record<string, any>;
+  return {
+    default_full_price: row.default_full_price ?? null,
+    default_discount_price: row.default_discount_price ?? null,
+    reminder_day: cleanReminderDay(row.reminder_day),
+  };
 }
 
 export async function loadModel(): Promise<Model> {
@@ -102,10 +110,28 @@ export async function loadMorningLog(limit = 8): Promise<MorningLogRow[]> {
   return (data || []) as MorningLogRow[];
 }
 
-export async function loadReminderLog(sinceISO: string): Promise<Map<string, string>> {
-  const { data, error } = await db().from('reminder_log').select('payer_id,sent_at').gte('sent_at', sinceISO).order('sent_at', { ascending: false });
-  const out = new Map<string, string>();
-  if (error) return out;
-  for (const r of data || []) if (!out.has(r.payer_id)) out.set(r.payer_id, r.sent_at);
-  return out;
+/** One family's reminders: confirmed sends (newest first, Israel dates) and an open-but-unanswered one. */
+export type ReminderHistory = { sent: string[]; opened: string | null };
+
+/**
+ * reminder_log since `sinceISO`, by family. A row without status (made before confirmations) counts as sent.
+ * error: the table can't be read (not created yet?) — shown on the page instead of pretending nothing was sent.
+ */
+export async function loadReminderLog(sinceISO: string): Promise<{ byPayer: Map<string, ReminderHistory>; error: string | null }> {
+  const byPayer = new Map<string, ReminderHistory>();
+  const { data, error } = await db().from('reminder_log').select('*').gte('sent_at', sinceISO).order('sent_at', { ascending: false });
+  if (error) {
+    console.log('[reminder_log]', error.message);
+    return { byPayer, error: error.message };
+  }
+  for (const r of (data || []) as { payer_id: string; sent_at: string; status?: string | null }[]) {
+    const first = !byPayer.has(r.payer_id);
+    const h = byPayer.get(r.payer_id) || { sent: [], opened: null };
+    const status = r.status || 'sent';
+    // waiting for ✓ / ✗ only when the family's newest row is an 'opened' one
+    if (first && status === 'opened') h.opened = r.sent_at;
+    if (status === 'sent') h.sent.push(todayISO(new Date(r.sent_at)));
+    byPayer.set(r.payer_id, h);
+  }
+  return { byPayer, error: null };
 }

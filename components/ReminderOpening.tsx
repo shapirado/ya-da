@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { composeReminder, DEFAULT_OPENING, waLink } from '@/lib/messages';
 import { CopyButton, WaButton } from './WaButton';
+import { markReminderOpened } from '@/app/actions';
 
 // The reminder's opening, as edited on this page. Kept for this browser tab only (sessionStorage), never saved.
 const KEY = 'reminder-opening';
@@ -57,8 +58,9 @@ export function ReminderText({ name, body, campOnly }: Msg) {
   return <>{composeReminder(useContext(Ctx).opening, name, body, campOnly)}</>;
 }
 
-export function ReminderCopy({ name, body, campOnly }: Msg) {
-  return <CopyButton text={composeReminder(useContext(Ctx).opening, name, body, campOnly)} />;
+export function ReminderCopy({ name, body, campOnly, payerId, total }: Msg & { payerId: string; total: number }) {
+  const message = composeReminder(useContext(Ctx).opening, name, body, campOnly);
+  return <CopyButton text={message} onCopied={() => markReminderOpened(payerId, total, message)} />;
 }
 
 export function ReminderWa({ name, body, campOnly, phone, ...rest }: Msg & { phone: string | null | undefined; payerId: string; total: number; label?: string; title?: string; className?: string }) {

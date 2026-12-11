@@ -9,7 +9,7 @@ import { Flash } from '@/components/Flash';
 import { NavSelect } from '@/components/NavSelect';
 import { LiveSearch, type Suggestion } from '@/components/LiveSearch';
 
-type SP = { q?: string; g?: string; future?: string; ok?: string; err?: string };
+type SP = { q?: string; g?: string; future?: string; ok?: string; err?: string; p?: string };
 
 const CELL = {
   paid: { bg: '#2E9E62', border: 'none', fg: '#fff', t: 'שולם' },
@@ -48,6 +48,8 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
       return { c, cs, groupIds, camps, payer };
     })
     .filter(({ c, groupIds, camps, payer }) => {
+      // ?p= one family: its payer's children (a child with no payer is its own family, 'child:<id>')
+      if (sp.p && (c.morning_customer_id || `child:${c.id}`) !== sp.p) return false;
       if (q && !normName(`${childName(c)} ${payer?.name || ''} ${payer?.phone || ''}`).includes(q)) return false;
       if (sp.g === 'camps') return camps.length > 0;
       if (sp.g?.startsWith('camp:')) return camps.some((x) => String(x.activityId) === sp.g!.slice(5));
@@ -58,7 +60,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
 
   const link = (patch: Partial<SP>) => {
     const p = new URLSearchParams();
-    const merged = { q: sp.q, g: sp.g, future: sp.future, ...patch };
+    const merged = { q: sp.q, g: sp.g, future: sp.future, p: sp.p, ...patch };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/children${p.size ? '?' + p : ''}`;
   };
@@ -93,6 +95,15 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
         <Link href="/children/new" className="btn-primary no-underline" title="אפתח טופס רישום ואצור לקוח חדש ב-Morning">+ הוספת ילד/ה</Link>
       </PageHeader>
       <Flash ok={sp.ok} err={sp.err} />
+
+      {sp.p && (
+        <div className="flex items-center gap-2">
+          <Link href={link({ p: undefined })} title="אציג את כל הילדים" className="chip min-h-9 px-3 bg-accent text-white no-underline">
+            משפחת {(sp.p.startsWith('child:') ? undefined : mp.payers.get(sp.p)?.name) || rows.map((r) => childName(r.c)).join(', ') || '—'} · {rows.length} ילדים
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </Link>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2.5 items-center">
         <div className="flex-[1_1_260px] max-md:basis-full">

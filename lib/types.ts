@@ -53,6 +53,8 @@ export type Payer = {
 export type Settings = {
   default_full_price: number | null;
   default_discount_price: number | null;
+  /** Day of the month a class month's reminders become due (settings.reminder_day, default 5). */
+  reminder_day: number;
 };
 
 // One alternative name of a payer. The table (payer_name_aliases) holds one row per Morning customer

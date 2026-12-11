@@ -47,3 +47,15 @@ body { font-variant-numeric: tabular-nums; }
 .mrng-panel[open] { animation: mrngin .22s ease-out; }
 @media (prefers-reduced-motion: reduce) { .mrng-panel[open] { animation: none; } }
 tr:has([data-invoice][aria-expanded="true"]) { background: var(--color-accent-soft); }
+
+/* dashboard message view: the groups fold away, the message and the groups tile ease in */
+@keyframes dashin { from { opacity: 0; transform: translateX(-24px); } }
+@keyframes tilein { from { opacity: 0; transform: scale(.9); } }
+.dash-msg-in { animation: dashin .45s ease; }
+.dash-tile-in { animation: tilein .45s ease; }
+.dash-groups, .dash-debts { transition: flex .45s ease, opacity .3s ease, max-height .45s ease, padding .45s ease; }
+@media (min-width: 768px) {
+  .dash-groups { max-height: 2000px; }
+  .dash-groups.is-folded { flex: 0 0 0 !important; max-height: 0; opacity: 0; padding: 0; border-width: 0; overflow: hidden; margin-inline-end: -1rem; }
+}
+@media (prefers-reduced-motion: reduce) { .dash-msg-in, .dash-tile-in { animation: none; } .dash-groups, .dash-debts { transition: none; } }

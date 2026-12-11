@@ -14,6 +14,7 @@ import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
 import { payerPhone, type ReceiptOffer } from '@/lib/messages';
 import { toInvoiceView, type InvoiceView } from '@/lib/invoice';
 import { receiptOffer } from '@/lib/receiptOffer';
+import { cleanReminderDay } from '@/lib/reminders';
 import { cleanContactName, normPhone, rankClients, treatmentQuantity, TREATMENT_ITEM_ID, TREATMENT_LINE, unitPriceFor, type TreatmentCandidate } from '@/lib/treatments';
 
 // ---------- helpers ----------
@@ -77,8 +78,9 @@ export async function saveSettings(fd: FormData) {
     id: 'default',
     default_full_price: num(fd, 'full'),
     default_discount_price: num(fd, 'discount'),
+    reminder_day: cleanReminderDay(num(fd, 'reminder_day')),
   }), '/activities');
-  done('/activities', { ok: 'שמרתי את המחירים הכלליים' });
+  done('/activities', { ok: 'שמרתי את ההגדרות הכלליות' });
 }
 
 // ---------- class groups & monthly activities ----------
@@ -569,10 +571,51 @@ export async function markCharge(fd: FormData) {
 
 // ---------- reminders ----------
 
-export async function logReminder(payerId: string, total: number, message: string) {
+export type ReminderSave = { ok: true } | { ok: false; error: string };
+
+/** The family's newest reminder_log row, when it's still waiting for ✓ / ✗. */
+async function openedRow(payerId: string): Promise<{ id: string } | null> {
+  const { data, error } = await db().from('reminder_log').select('id,status').eq('payer_id', payerId).order('sent_at', { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data && data.status === 'opened' ? { id: data.id } : null;
+}
+
+/** WhatsApp opened or the message copied: not a send yet — the row asks "נשלח?". */
+export async function markReminderOpened(payerId: string, total: number, message: string): Promise<ReminderSave> {
   await requireAccess();
-  await db().from('reminder_log').insert({ payer_id: payerId, total, message });
-  revalidatePath('/reminders');
+  try {
+    const open = await openedRow(payerId);
+    const row = { sent_at: new Date().toISOString(), total, message, status: 'opened' };
+    const { error } = open
+      ? await db().from('reminder_log').update(row).eq('id', open.id)
+      : await db().from('reminder_log').insert({ payer_id: payerId, ...row });
+    if (error) throw new Error(error.message);
+    revalidatePath('/reminders');
+    revalidatePath('/');
+    return { ok: true };
+  } catch (e) {
+    console.log('[reminder_log] opened', payerId, (e as Error).message);
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** ✓ = the reminder was sent (counts from now); ✗ = it wasn't. */
+export async function confirmReminder(payerId: string, sent: boolean): Promise<ReminderSave> {
+  await requireAccess();
+  try {
+    const open = await openedRow(payerId);
+    const patch = sent ? { status: 'sent', sent_at: new Date().toISOString() } : { status: 'cancelled' };
+    const { error } = open
+      ? await db().from('reminder_log').update(patch).eq('id', open.id)
+      : sent ? await db().from('reminder_log').insert({ payer_id: payerId, ...patch }) : { error: null };
+    if (error) throw new Error(error.message);
+    revalidatePath('/reminders');
+    revalidatePath('/');
+    return { ok: true };
+  } catch (e) {
+    console.log('[reminder_log] confirm', payerId, (e as Error).message);
+    return { ok: false, error: (e as Error).message };
+  }
 }
 
 // ---------- payments: scan → match → receipt ----------

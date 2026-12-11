@@ -3,6 +3,7 @@
 
 import type { PaymentMethod } from './types.ts';
 import { MORNING_LABELS } from './flags.ts';
+import { todayISO } from './dates.ts';
 import { db } from './supabase.ts';
 import { logRow, type MorningAction, type WriteCtx } from './morningLog.ts';
 
@@ -247,6 +248,11 @@ function paymentRow(method: PaymentMethod, price: number, date: string) {
 }
 
 /** price is per unit; quantity defaults to 1. */
+/** The invoice's own date: today for a bank transfer, otherwise the payment date. */
+export function documentDate(method: PaymentMethod, paymentDate: string, today: string = todayISO()): string {
+  return method === 'bank' ? today : paymentDate || today;
+}
+
 export type IncomeLine = { description: string; price: number; quantity?: number; itemId?: string | null };
 
 export type MorningDocument = { id: string; number: string | null; url: string | null };
@@ -254,16 +260,19 @@ export type MorningDocument = { id: string; number: string | null; url: string |
 /** Issues a receipt / tax invoice-receipt (MORNING_DOC_TYPE, default 320). */
 export async function createReceipt(input: {
   clientId: string;
-  date: string; // YYYY-MM-DD
+  date: string; // YYYY-MM-DD, when the money arrived (the payment row's date)
   method: PaymentMethod;
   amount: number;
   lines: IncomeLine[];
   remarks?: string;
 }, ctx?: WriteCtx): Promise<MorningDocument> {
   const type = Number(process.env.MORNING_DOC_TYPE || 320);
+  // A bank transfer is often older than the last invoice, and Morning refuses a document dated before it:
+  // the invoice is dated today, the payment row keeps the transfer's date.
+  const docDate = documentDate(input.method, input.date);
   const body = await write<any>('create_receipt', 'POST', '/documents', {
     type,
-    date: input.date,
+    date: docDate,
     lang: 'he',
     currency: 'ILS',
     vatType: 0,

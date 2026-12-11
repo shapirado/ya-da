@@ -47,12 +47,13 @@ export default async function ActivitiesPage({ searchParams }: { searchParams: P
         <section className="contents md:flex flex-[999_1_520px] min-w-0 flex-col gap-3.5">
           <form action={saveSettings} className="card !py-4 flex flex-wrap items-end gap-3.5 max-md:order-7">
             <div className="flex-[1_1_200px] flex flex-col gap-1">
-              <h2 className="m-0 text-[17px]">מחירים כלליים</h2>
-              <span className="text-[13px] text-muted">אשתמש בהם כשאני יוצרת חודשים חדשים ובמחיר מוזל לאחים</span>
+              <h2 className="m-0 text-[17px]">הגדרות כלליות</h2>
+              <span className="text-[13px] text-muted">מחירים לחודשים חדשים ולאחים, והיום בחודש שבו חוב חוג עובר ל״לשלוח היום״ בתזכורות</span>
             </div>
             <label className="label">מחיר מלא (₪)<input name="full" defaultValue={m.settings.default_full_price ?? ''} inputMode="decimal" className="input !w-28" /></label>
             <label className="label">מחיר מוזל (₪)<input name="discount" defaultValue={m.settings.default_discount_price ?? ''} inputMode="decimal" className="input !w-28" /></label>
-            <SubmitButton className="btn-secondary" pending="שומרת…" title="חודשים שכבר נוצרו לא ישתנו">שמירה</SubmitButton>
+            <label className="label">יום בחודש לתזכורת חוג<input name="reminder_day" type="number" min={1} max={28} defaultValue={m.settings.reminder_day} inputMode="numeric" className="input !w-24" title="מהיום הזה בחודש, משפחה שחייבת על החודש תופיע ב״לשלוח היום״ (1–28)" /></label>
+            <SubmitButton className="btn-secondary" pending="שומרת…" title="מחירים של חודשים שכבר נוצרו לא ישתנו">שמירה</SubmitButton>
           </form>
 
           <h2 className="hidden md:block mx-1 mt-1 mb-0 text-[17px] text-muted font-medium">קבוצות חוג</h2>

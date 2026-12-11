@@ -25,7 +25,7 @@ const model: Model = {
     { id: 24, child_id: 'c2', activity_id: 4, price: null, payment_status: 'unpaid', invoices: null, paid_amount: 0 },
   ],
   payers: [{ morning_customer_id: 'p1', name: 'רון כהן', phone: '0520000002', email: null }],
-  settings: { default_full_price: 280, default_discount_price: 260 },
+  settings: { default_full_price: 280, default_discount_price: 260, reminder_day: 5 },
 };
 
 test('price falls back activity → settings', () => {
