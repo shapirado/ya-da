@@ -63,21 +63,52 @@ export function ReminderCopy({ name, body, campOnly, payerId, total }: Msg & { p
   return <CopyButton text={message} onCopied={() => markReminderOpened(payerId, total, message)} />;
 }
 
-/** One WhatsApp button per parent with a phone (the family's payer, then the children's second payers),
- *  each greeting that parent; "אין טלפון" when none has one. */
-export function ReminderWaParents({ payer, others, label, ...rest }: Omit<Msg, 'name'> & { payer: { name: string | null; phone: string | null } | undefined; others: { name: string | null; phone: string | null }[]; payerId: string; total: number; label: string; title?: string; className?: string }) {
-  const withPhone = [payer, ...others].filter((p): p is { name: string | null; phone: string | null } => !!p?.phone);
-  if (withPhone.length <= 1) {
-    const p = withPhone[0] || payer;
-    return <ReminderWa {...rest} name={p?.name} phone={p?.phone} label={label} />;
-  }
-  return <>{withPhone.map((p) => {
-    const first = (p.name || '').trim().split(/\s+/)[0];
-    return <ReminderWa key={p.phone!} {...rest} name={p.name} phone={p.phone} label={`${label} · ${first}`} title={`אפתח את WhatsApp עם ההודעה ל${p.name || ''}`} />;
-  })}</>;
+/** A row's quick WhatsApp button: the family's payer, or the first second payer with a phone when the payer has none.
+ *  Choosing between two parents happens in the message panel (ReminderSender). */
+export function ReminderWaParents({ payer, others, ...rest }: Omit<Msg, 'name'> & { payer: { name: string | null; phone: string | null } | undefined; others: { name: string | null; phone: string | null }[]; payerId: string; total: number; label: string; title?: string; className?: string }) {
+  const p = [payer, ...others].find((x) => x?.phone) || payer;
+  return <ReminderWa {...rest} name={p?.name} phone={p?.phone} />;
 }
 
 export function ReminderWa({ name, body, campOnly, phone, ...rest }: Msg & { phone: string | null | undefined; payerId: string; total: number; label?: string; title?: string; className?: string }) {
   const message = composeReminder(useContext(Ctx).opening, name, body, campOnly);
   return <WaButton {...rest} message={message} href={waLink(phone, message)} />;
+}
+
+type Parent = { name: string | null; phone: string | null };
+
+/**
+ * The message with its send and copy buttons. With two parents who have a phone, a switch picks the parent:
+ * it changes the greeting, the WhatsApp number and the copied text. One parent (or none) → no switch.
+ */
+export function ReminderSender({ payer, others, body, campOnly, payerId, total, bubbleClass }: Omit<Msg, 'name'> & {
+  payer: Parent | undefined; others: Parent[]; payerId: string; total: number; bubbleClass: string;
+}) {
+  const { opening } = useContext(Ctx);
+  const withPhone = [payer, ...others].filter((p): p is Parent => !!p?.phone);
+  const [i, setI] = useState(0);
+  const p = withPhone[Math.min(i, withPhone.length - 1)] || payer;
+  const message = composeReminder(opening, p?.name, body, campOnly);
+  const first = (n: string | null | undefined) => (n || '').trim().split(/\s+/)[0];
+  return (
+    <div className="self-start max-w-[94%] flex flex-col gap-3">
+      {withPhone.length > 1 && (
+        <div role="radiogroup" aria-label="למי לשלוח" className="self-start inline-flex p-1 rounded-xl bg-white/70 border border-[#D8CFC2]">
+          {withPhone.map((x, k) => (
+            <button key={x.phone!} type="button" role="radio" aria-checked={k === i} onClick={() => setI(k)} title={`${x.name || ''} · ${x.phone}`}
+              className={`min-h-9 px-3.5 rounded-[9px] border-0 cursor-pointer text-sm font-medium ${k === i ? 'bg-ink text-white' : 'bg-transparent text-ink'}`}>
+              {first(x.name) || x.phone}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={`bg-[#D9FDD3] whitespace-pre-line leading-relaxed ${bubbleClass}`}>{message}</div>
+      <div className="flex gap-2">
+        <WaButton href={waLink(p?.phone, message)} payerId={payerId} total={total} message={message}
+          label={first(p?.name) ? `לשלוח ל${first(p?.name)}` : 'פתיחה ב-WhatsApp'} className="btn-wa flex-1 justify-center"
+          title={`אפתח את WhatsApp עם ההודעה ל${p?.name || ''}${p?.phone ? ` (${p.phone})` : ''}`} />
+        <CopyButton text={message} onCopied={() => markReminderOpened(payerId, total, message)} />
+      </div>
+    </div>
+  );
 }

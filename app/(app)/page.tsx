@@ -2,9 +2,9 @@ import Link from 'next/link';
 import { loadModel, loadMorningLog, loadRecentPayments, loadReminderLog } from '@/lib/data';
 import { addDays } from '@/lib/reminders';
 import { familyReminders } from '@/lib/reminderList';
-import { ReminderCopy, ReminderOpening, ReminderText, ReminderWaParents } from '@/components/ReminderOpening';
+import { ReminderOpening, ReminderSender } from '@/components/ReminderOpening';
 import { ReminderConfirm } from '@/components/ReminderConfirm';
-import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps, greetName } from '@/lib/billing';
+import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
 import type { MorningLogRow } from '@/lib/types';
 import { Dot, GenderIcon, Method, MethodIcon, PageHeader, PlusIcon, StatusChip, WhatsAppIcon, iconBtn } from '@/components/ui';
@@ -155,11 +155,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <span className="text-[13px] text-[#4A453C]">{msg.d.childFirstNames.join(', ')} · {msg.d.charges.length} חיובים · {msg.due.state === 'due' ? `לשלוח היום · ${msg.due.reason}` : msg.due.reason}</span>
       {/* the buttons span exactly the bubble's width: WhatsApp grows, copy keeps its size */}
       <div className="self-start max-w-[94%] flex flex-col gap-3">
-        <div className="bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={greetName(msg.d)} body={msg.body} campOnly={msg.campOnly} /></div>
-        <div className="flex flex-wrap gap-2">
-          <ReminderWaParents payer={msg.d.payer} others={msg.d.others} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} label="לשלוח ל" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
-          <ReminderCopy name={greetName(msg.d)} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} />
-        </div>
+        <ReminderSender key={msg.d.payerId} payer={msg.d.payer} others={msg.d.others} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} bubbleClass="rounded-xl px-3.5 py-3 text-[15px]" />
         {msg.opened && <ReminderConfirm payerId={msg.d.payerId} openedAt={msg.opened} />}
       </div>
     </div>

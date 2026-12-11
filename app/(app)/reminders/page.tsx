@@ -1,11 +1,11 @@
 import Link from 'next/link';
 import { loadModel, loadReminderLog } from '@/lib/data';
-import { fmtMoney, greetName } from '@/lib/billing';
+import { fmtMoney } from '@/lib/billing';
 import { fmtDate } from '@/lib/dates';
 import { addDays, type DueState } from '@/lib/reminders';
 import { familyReminders } from '@/lib/reminderList';
 import { Dot, PageHeader } from '@/components/ui';
-import { OpeningEditor, ReminderCopy, ReminderOpening, ReminderText, ReminderWaParents } from '@/components/ReminderOpening';
+import { OpeningEditor, ReminderOpening, ReminderSender, ReminderWaParents } from '@/components/ReminderOpening';
 import { ReminderConfirm } from '@/components/ReminderConfirm';
 
 type SP = { p?: string; show?: string };
@@ -79,8 +79,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
                   {/* phones: the open family shows its message right here */}
                   {on && (
                     <div className="md:hidden bg-[#ECE5DA] rounded-[14px] p-3 flex flex-col gap-2.5">
-                      <div className="self-start max-w-[94%] bg-[#D9FDD3] rounded-[10px] px-3 py-2.5 text-sm leading-relaxed whitespace-pre-line"><ReminderText name={greetName(d)} body={body} campOnly={campOnly} /></div>
-                      <span className="self-start"><ReminderCopy name={greetName(d)} body={body} campOnly={campOnly} payerId={d.payerId} total={d.total} /></span>
+                      <ReminderSender payer={d.payer} others={d.others} body={body} campOnly={campOnly} payerId={d.payerId} total={d.total} bubbleClass="rounded-[10px] px-3 py-2.5 text-sm" />
                       {opened && <ReminderConfirm payerId={d.payerId} openedAt={opened} />}
                     </div>
                   )}
@@ -103,11 +102,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
             </div>
             {/* the buttons span exactly the bubble's width: WhatsApp grows, copy keeps its size */}
             <div className="self-start max-w-[94%] flex flex-col gap-3">
-              <div className="bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={greetName(sel.d)} body={sel.body} campOnly={sel.campOnly} /></div>
-              <div className="flex flex-wrap gap-2">
-                <ReminderWaParents payer={sel.d.payer} others={sel.d.others} body={sel.body} campOnly={sel.campOnly} payerId={sel.d.payerId} total={sel.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
-                <ReminderCopy name={greetName(sel.d)} body={sel.body} campOnly={sel.campOnly} payerId={sel.d.payerId} total={sel.d.total} />
-              </div>
+              <ReminderSender key={sel.d.payerId} payer={sel.d.payer} others={sel.d.others} body={sel.body} campOnly={sel.campOnly} payerId={sel.d.payerId} total={sel.d.total} bubbleClass="rounded-xl px-3.5 py-3 text-[15px]" />
               {sel.opened && <ReminderConfirm payerId={sel.d.payerId} openedAt={sel.opened} />}
             </div>
           </section>
