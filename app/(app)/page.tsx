@@ -59,7 +59,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     .map((a) => {
       const rows = charges.filter((c) => c.activityId === a.id);
       const by = (s: string) => rows.filter((r) => r.status === s).length;
-      return { a, count: rows.length, unpaid: rows.length - by('paid'), deposit: by('deposit'), partial: by('partial'), open: by('unpaid') };
+      const owing = rows.filter((r) => r.due > 0);
+      return { a, count: rows.length, unpaid: rows.length - by('paid'), paid: by('paid'), deposit: by('deposit'), owe: owing.length, oweTotal: owing.reduce((t, r) => t + r.due, 0) };
     })
     // Upcoming camps, and past ones that still have open payments
     .filter(({ a, unpaid }) => (a.start_date && a.start_date >= m.today) || unpaid > 0)
@@ -225,7 +226,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             ))}
             {!groups.length && <p className="text-muted m-0">עוד אין קבוצות חוג. <Link href="/activities">אפשר לפתוח אחת כאן</Link></p>}
           </div>
-          {camps.map(({ a, count, deposit, partial, open }) => (
+          {camps.map(({ a, count, paid, deposit, owe, oweTotal }) => (
             <Link key={a.id} href={selCamp?.id === a.id ? '/' : `/?c=${a.id}`} title="אציג את הילדים בקייטנה" aria-current={selCamp?.id === a.id ? 'true' : undefined}
               className={`no-underline text-ink rounded-[14px] p-3 md:p-4 flex flex-wrap gap-2 md:gap-3 items-center justify-between hover:bg-page ${selCamp?.id === a.id ? 'border-2 border-accent bg-[#F7F8FF]' : 'border border-line'}`}>
               <span className="flex items-center gap-2.5 flex-wrap">
@@ -234,9 +235,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                 <span className="text-[13px] text-muted">{fmtDate(a.start_date)}–{fmtDate(a.end_date)} · {count} נרשמו</span>
               </span>
               <span className="flex gap-1.5 flex-wrap">
+                {paid > 0 && <span className="chip bg-ok-soft text-ok">{paid} שילמו במלואו</span>}
                 {deposit > 0 && <span className="chip bg-accent-soft text-accent-dark">{deposit} שילמו מקדמה</span>}
-                {partial > 0 && <span className="chip bg-warn-soft text-warn">{partial} שילמו חלקית</span>}
-                {open > 0 && <span className="chip bg-bad-soft text-bad">{open} טרם שילמו</span>}
+                {owe > 0 && <span className="chip bg-bad-soft text-bad" title="כל מי שעוד חייב/ת: מקדמה, תשלום חלקי או לא שולם">{owe} עם חוב · {fmtMoney(oweTotal)}</span>}
               </span>
             </Link>
           ))}
