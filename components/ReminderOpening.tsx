@@ -63,6 +63,20 @@ export function ReminderCopy({ name, body, campOnly, payerId, total }: Msg & { p
   return <CopyButton text={message} onCopied={() => markReminderOpened(payerId, total, message)} />;
 }
 
+/** One WhatsApp button per parent with a phone (the family's payer, then the children's second payers),
+ *  each greeting that parent; "אין טלפון" when none has one. */
+export function ReminderWaParents({ payer, others, label, ...rest }: Omit<Msg, 'name'> & { payer: { name: string | null; phone: string | null } | undefined; others: { name: string | null; phone: string | null }[]; payerId: string; total: number; label: string; title?: string; className?: string }) {
+  const withPhone = [payer, ...others].filter((p): p is { name: string | null; phone: string | null } => !!p?.phone);
+  if (withPhone.length <= 1) {
+    const p = withPhone[0] || payer;
+    return <ReminderWa {...rest} name={p?.name} phone={p?.phone} label={label} />;
+  }
+  return <>{withPhone.map((p) => {
+    const first = (p.name || '').trim().split(/\s+/)[0];
+    return <ReminderWa key={p.phone!} {...rest} name={p.name} phone={p.phone} label={`${label} · ${first}`} title={`אפתח את WhatsApp עם ההודעה ל${p.name || ''}`} />;
+  })}</>;
+}
+
 export function ReminderWa({ name, body, campOnly, phone, ...rest }: Msg & { phone: string | null | undefined; payerId: string; total: number; label?: string; title?: string; className?: string }) {
   const message = composeReminder(useContext(Ctx).opening, name, body, campOnly);
   return <WaButton {...rest} message={message} href={waLink(phone, message)} />;

@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { loadModel, loadMorningLog, loadRecentPayments, loadReminderLog } from '@/lib/data';
 import { addDays } from '@/lib/reminders';
 import { familyReminders } from '@/lib/reminderList';
-import { ReminderCopy, ReminderOpening, ReminderText, ReminderWa } from '@/components/ReminderOpening';
+import { ReminderCopy, ReminderOpening, ReminderText, ReminderWaParents } from '@/components/ReminderOpening';
 import { ReminderConfirm } from '@/components/ReminderConfirm';
 import { allCharges, childName, familyDebts, fmtMoney, groupLabel, isClass, isStarted, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime, hebrewWeekday, monthName, monthStart } from '@/lib/dates';
@@ -156,8 +156,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       {/* the buttons span exactly the bubble's width: WhatsApp grows, copy keeps its size */}
       <div className="self-start max-w-[94%] flex flex-col gap-3">
         <div className="bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} /></div>
-        <div className="flex gap-2">
-          <ReminderWa name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} phone={msg.d.payer?.phone} payerId={msg.d.payerId} total={msg.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
+        <div className="flex flex-wrap gap-2">
+          <ReminderWaParents payer={msg.d.payer} others={msg.d.others} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
           <ReminderCopy name={msg.d.payer?.name} body={msg.body} campOnly={msg.campOnly} payerId={msg.d.payerId} total={msg.d.total} />
         </div>
         {msg.opened && <ReminderConfirm payerId={msg.d.payerId} openedAt={msg.opened} />}

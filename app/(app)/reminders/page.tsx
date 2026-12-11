@@ -5,7 +5,7 @@ import { fmtDate } from '@/lib/dates';
 import { addDays, type DueState } from '@/lib/reminders';
 import { familyReminders } from '@/lib/reminderList';
 import { Dot, PageHeader } from '@/components/ui';
-import { OpeningEditor, ReminderCopy, ReminderOpening, ReminderText, ReminderWa } from '@/components/ReminderOpening';
+import { OpeningEditor, ReminderCopy, ReminderOpening, ReminderText, ReminderWaParents } from '@/components/ReminderOpening';
 import { ReminderConfirm } from '@/components/ReminderConfirm';
 
 type SP = { p?: string; show?: string };
@@ -68,7 +68,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
                       <span className="text-[13px] text-muted" dir="ltr">{d.payer?.phone || 'אין טלפון'}</span>
                     </Link>
                     <span className="flex flex-col min-w-[92px]"><span className="text-xs text-muted">חוב משפחתי</span><b className="text-lg">{fmtMoney(d.total)}</b></span>
-                    <span className="hidden md:inline-flex"><ReminderWa name={d.payer?.name} body={body} campOnly={campOnly} phone={d.payer?.phone} payerId={d.payerId} total={d.total} label={again ? 'שוב' : 'פתיחה'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} /></span>
+                    <span className="hidden md:inline-flex gap-2"><ReminderWaParents payer={d.payer} others={d.others} body={body} campOnly={campOnly} payerId={d.payerId} total={d.total} label={again ? 'שוב' : 'פתיחה'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} /></span>
                   </div>
                   <DueLine due={due} sends={sends} />
                   {/* the "נשלח?" question sits with the message; other rows just flag it */}
@@ -86,7 +86,7 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
                   )}
                   <div className="md:hidden flex items-center gap-2">
                     <span className="flex-1" />
-                    <ReminderWa name={d.payer?.name} body={body} campOnly={campOnly} phone={d.payer?.phone} payerId={d.payerId} total={d.total} label={again ? 'שליחה שוב' : 'פתיחה בוואטסאפ'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} />
+                    <ReminderWaParents payer={d.payer} others={d.others} body={body} campOnly={campOnly} payerId={d.payerId} total={d.total} label={again ? 'שליחה שוב' : 'פתיחה בוואטסאפ'} title={`אפתח את WhatsApp עם ההודעה המוכנה ל${d.payer?.name || ''}`} />
                   </div>
                 </li>
               );
@@ -104,8 +104,8 @@ export default async function RemindersPage({ searchParams }: { searchParams: Pr
             {/* the buttons span exactly the bubble's width: WhatsApp grows, copy keeps its size */}
             <div className="self-start max-w-[94%] flex flex-col gap-3">
               <div className="bg-[#D9FDD3] rounded-xl px-3.5 py-3 text-[15px] leading-relaxed whitespace-pre-line"><ReminderText name={sel.d.payer?.name} body={sel.body} campOnly={sel.campOnly} /></div>
-              <div className="flex gap-2">
-                <ReminderWa name={sel.d.payer?.name} body={sel.body} campOnly={sel.campOnly} phone={sel.d.payer?.phone} payerId={sel.d.payerId} total={sel.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
+              <div className="flex flex-wrap gap-2">
+                <ReminderWaParents payer={sel.d.payer} others={sel.d.others} body={sel.body} campOnly={sel.campOnly} payerId={sel.d.payerId} total={sel.d.total} label="פתיחה ב-WhatsApp" className="btn-wa flex-1 justify-center" title="אפתח את WhatsApp Web או את האפליקציה" />
                 <ReminderCopy name={sel.d.payer?.name} body={sel.body} campOnly={sel.campOnly} payerId={sel.d.payerId} total={sel.d.total} />
               </div>
               {sel.opened && <ReminderConfirm payerId={sel.d.payerId} openedAt={sel.opened} />}

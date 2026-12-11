@@ -150,6 +150,8 @@ export function openCharges(m: Model, payerId?: string): Charge[] {
 export type FamilyDebt = {
   payerId: string;
   payer: Payer | undefined;
+  /** the children's second payers (morning_customer_id_2), other than the family's payer */
+  others: Payer[];
   childFirstNames: string[];
   charges: Charge[];
   total: number;
@@ -166,6 +168,8 @@ export function familyDebts(m: Model): FamilyDebt[] {
     .map(([payerId, charges]) => ({
       payerId,
       payer: mp.payers.get(payerId),
+      others: [...new Set(charges.map((c) => mp.children.get(c.childId)?.morning_customer_id_2).filter((id): id is string => !!id && id !== payerId))]
+        .map((id) => mp.payers.get(id)).filter((p): p is Payer => !!p),
       childFirstNames: [...new Set(charges.map((c) => c.childFirst))],
       charges,
       total: round2(charges.reduce((s, c) => s + c.due, 0)),
