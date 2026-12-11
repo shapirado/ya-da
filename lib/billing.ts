@@ -157,6 +157,12 @@ export type FamilyDebt = {
   total: number;
 };
 
+/** Whom the reminder greets: the family's payer, or — when the payer has no phone — the first second payer who has one. */
+export function greetName(d: Pick<FamilyDebt, 'payer' | 'others'>): string | null | undefined {
+  if (d.payer?.phone) return d.payer.name;
+  return d.others.find((p) => p.phone)?.name ?? d.payer?.name;
+}
+
 export function familyDebts(m: Model): FamilyDebt[] {
   const mp = maps(m);
   const byPayer = new Map<string, Charge[]>();
