@@ -35,13 +35,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const remKey = sp.r === 'due' || sp.r === 'sent' ? sp.r : '';
   const remCount = (st: 'due' | 'sent') => [...rem.values()].filter((x) => x.due.state === st).length;
   const shownDebts = remKey ? debts.filter((d) => rem.get(d.payerId)?.due.state === remKey) : debts;
-  /** dashboard URL keeping the reminder filter; patch sets or clears (undefined) params */
-  const dash = (patch: DashSP) => {
-    const p = new URLSearchParams();
-    for (const [k, v] of Object.entries({ r: remKey || undefined, ...patch })) if (v) p.set(k, v);
-    return p.size ? `/?${p}` : '/';
-  };
-  const closeMsg = dash({});
   const activeKids = new Set(charges.filter((c) => c.started && (!c.isClass || c.month === thisMonth)).map((c) => c.childId)).size;
 
   const groups = m.groups.map((g) => {
@@ -67,7 +60,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     .sort((x, y) => (x.a.start_date || '').localeCompare(y.a.start_date || ''));
 
   // A clicked group card shows its children in the side panel instead of the family debts
-  const selGroup = !msg && sp.g ? m.groups.find((g) => g.id === sp.g) : undefined;
+  // (it stays open, filtered, beside a WhatsApp message opened from it)
+  const selGroup = sp.g ? m.groups.find((g) => g.id === sp.g) : undefined;
   const groupKids = selGroup
     ? monthCharges
         .filter((c) => mp.activities.get(c.activityId)?.class_group_id === selGroup.id)
@@ -83,7 +77,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     }
   }
   // …and a clicked camp row shows the children registered to that camp
-  const selCamp = !msg && !selGroup && sp.c ? camps.find(({ a }) => String(a.id) === sp.c)?.a : undefined;
+  const selCamp = !selGroup && sp.c ? camps.find(({ a }) => String(a.id) === sp.c)?.a : undefined;
   const campKids = selCamp
     ? charges.filter((c) => c.activityId === selCamp.id).sort((a, b) => a.childName.localeCompare(b.childName, 'he'))
     : [];
@@ -98,18 +92,40 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const filterDefs = selGroup
     ? [{ key: 'paid', label: 'שולם' }, { key: 'debt', label: 'עם חוב' }]
     : [{ key: 'paid', label: 'שולם' }, { key: 'deposit', label: 'מקדמה' }, { key: 'partial', label: 'שולם חלקית' }, { key: 'unpaid', label: 'לא שולם' }];
-  const filters = sel ? filterDefs.map((d) => ({ ...d, count: sel.kids.filter((c) => kidStatus(c) === d.key).length })).filter((d) => d.count > 0) : [];
-  const fKey = filters.some((d) => d.key === sp.f) ? sp.f! : '';
-  const shown = sel ? sel.kids.filter((c) => !fKey || kidStatus(c) === fKey) : [];
-  const selParam = selGroup ? `g=${selGroup.id}` : selCamp ? `c=${selCamp.id}` : '';
-  const kidFilter = sel && sel.kids.length > 0 && filters.length > 1 && (
-    <div role="group" aria-label="סינון לפי מצב תשלום" className="flex flex-wrap gap-1.5">
-      {[{ key: '', label: 'הכל', count: sel.kids.length }, ...filters].map((d) => (
-        <Link key={d.key || 'all'} href={`/?${selParam}${d.key ? `&f=${d.key}` : ''}`} scroll={false} aria-current={fKey === d.key ? 'true' : undefined}
-          className={`chip no-underline min-h-9 px-3 ${fKey === d.key ? 'bg-accent text-white' : 'border border-line-strong bg-white text-ink'}`}>
-          {d.label} · {d.count}
-        </Link>
-      ))}
+  // …and by the family's reminder state, for children who owe here
+  const kidRem = (c: (typeof campKids)[number]) => {
+    const key = c.payerId || `child:${c.childId}`;
+    const owes = selGroup ? groupDebt.has(c.childId) : c.due > 0;
+    return owes && debtPayers.has(key) ? rem.get(key)?.due.state : undefined;
+  };
+  const statusFilters = sel ? filterDefs.map((d) => ({ ...d, count: sel.kids.filter((c) => kidStatus(c) === d.key).length })).filter((d) => d.count > 0) : [];
+  const remFilters = sel && sel.kids.some((c) => kidRem(c))
+    ? [{ key: 'due', label: 'לשלוח תזכורת' }, { key: 'sent', label: 'נשלחה תזכורת' }].map((d) => ({ ...d, count: sel.kids.filter((c) => kidRem(c) === d.key).length }))
+    : [];
+  const isRemKey = (k: string) => k === 'due' || k === 'sent';
+  const fKey = [...statusFilters, ...remFilters].some((d) => d.key === sp.f) ? sp.f! : '';
+  const shown = sel ? sel.kids.filter((c) => !fKey || (isRemKey(fKey) ? kidRem(c) === fKey : kidStatus(c) === fKey)) : [];
+
+  /** dashboard URL keeping the reminder filter and the open group/camp with its filter; patch sets or clears (undefined) params */
+  const dash = (patch: DashSP) => {
+    const p = new URLSearchParams();
+    const keep = { r: remKey || undefined, g: selGroup?.id, c: selCamp ? String(selCamp.id) : undefined, f: fKey || undefined };
+    for (const [k, v] of Object.entries({ ...keep, ...patch })) if (v) p.set(k, v);
+    return p.size ? `/?${p}` : '/';
+  };
+  const closeMsg = dash({});
+
+  const chip = (d: { key: string; label: string; count: number }) => (
+    <Link key={d.key || 'all'} href={dash({ f: d.key || undefined, w: sp.w })} scroll={false} aria-current={fKey === d.key ? 'true' : undefined}
+      className={`chip no-underline min-h-9 px-3 ${fKey === d.key ? 'bg-accent text-white' : 'border border-line-strong bg-white text-ink'}`}>
+      {d.label} · {d.count}
+    </Link>
+  );
+  const kidFilter = sel && sel.kids.length > 0 && (statusFilters.length > 1 || remFilters.length > 0) && (
+    <div role="group" aria-label="סינון לפי מצב תשלום ותזכורת" className="flex flex-wrap items-center gap-1.5">
+      {[{ key: '', label: 'הכל', count: sel.kids.length }, ...(statusFilters.length > 1 ? statusFilters : [])].map(chip)}
+      {remFilters.length > 0 && <span className="w-px h-6 bg-line-strong mx-1" aria-hidden />}
+      {remFilters.map(chip)}
     </div>
   );
 
@@ -123,11 +139,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         // owes here, and the family has open charges the reminders page can list
         const payerKey = c.payerId || `child:${c.childId}`;
         const remind = (selGroup ? !!debt : c.due > 0) && debtPayers.has(payerKey);
+        const on = remind && msg?.d.payerId === payerKey;
         return (
-          <li key={c.linkId} className="flex items-center gap-3 py-2.5 border-b border-[#EEEFF3]">
+          <li key={c.linkId} aria-current={on ? 'true' : undefined} className={`flex items-center gap-3 py-2.5 border-b border-[#EEEFF3] ${on ? 'bg-[#F7F8FF] rounded-xl px-2' : ''}`}>
             <Link href={`/children/${c.childId}`} className="flex-1 min-w-0 flex items-center gap-2.5 text-ink no-underline font-medium">
               <GenderIcon gender={child?.gender ?? null} />{c.childName}
             </Link>
+            {remind && rem.get(payerKey) && <RemState r={rem.get(payerKey)!} />}
             {selGroup ? (
               debt
                 ? <span className="chip bg-bad-soft text-bad" title="כל החודשים שעוד לא שולמו בחוג הזה, כולל החודש">חוב {fmtMoney(debt.total)}{debt.months > 1 ? ` · ${debt.months} חודשים` : ''}</span>
@@ -139,7 +157,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               </>
             )}
             {remind && (
-              <RemindButton payerId={payerKey} name={c.childName} href={dash({ w: payerKey })} />
+              <RemindButton payerId={payerKey} name={c.childName} href={on ? closeMsg : dash({ w: payerKey })} on={on} />
             )}
             {!remind && anyRemind && <span className="w-11 flex-none" aria-hidden />}
           </li>
@@ -244,7 +262,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </section>
 
         {sel && (
-          <section aria-labelledby="group-kids-h" className="card flex-[2_1_340px] min-w-0 hidden md:flex flex-col gap-3">
+          <section aria-labelledby="group-kids-h" className={`card dash-debts min-w-0 hidden md:flex flex-col gap-3 ${msg ? 'flex-[3_1_460px]' : 'flex-[2_1_340px]'}`}>
             <div className="flex justify-between items-center gap-2">
               <h2 id="group-kids-h" className="m-0 text-[19px] flex items-center gap-2.5">
                 <Dot color={sel.color} size={12} square={sel.square} />{sel.title}
@@ -258,7 +276,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <span className="text-[13px] text-muted">{kidSummary}</span>
           </section>
         )}
-        {sel && (
+        {/* phones: the message sheet replaces the group's sheet; closing it brings the group back */}
+        {sel && !msg && (
           <Sheet title={sel.title} marker={<Dot color={sel.color} size={12} square={sel.square} />} closeHref="/" footer={kidSummary}>{kidFilter && <div className="pt-1 pb-2">{kidFilter}</div>}{kidRows}</Sheet>
         )}
         {/* family debts: desktop shows them unless a group/camp panel is open; phones always (the panel is a sheet) */}
