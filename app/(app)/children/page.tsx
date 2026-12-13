@@ -9,7 +9,7 @@ import { Flash } from '@/components/Flash';
 import { NavSelect } from '@/components/NavSelect';
 import { LiveSearch, type Suggestion } from '@/components/LiveSearch';
 
-type SP = { q?: string; g?: string; future?: string; ok?: string; err?: string; p?: string };
+type SP = { q?: string; g?: string; future?: string; ok?: string; err?: string; p?: string; st?: string };
 
 const CELL = {
   paid: { bg: '#2E9E62', border: 'none', fg: '#fff', t: 'שולם' },
@@ -39,7 +39,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
       return { id: c.id, name: childName(c), sub: [payer?.name, payer?.phone].filter(Boolean).join(' · '), hay: `${childName(c)} ${payer?.name || ''} ${payer?.phone || ''}` };
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'he'));
-  const rows = m.children
+  const allRows = m.children
     .map((c) => {
       const cs = byChild.get(c.id) || [];
       const groupIds = [...new Set(cs.filter((x) => x.isClass).map((x) => mp.activities.get(x.activityId)?.class_group_id).filter(Boolean))] as string[];
@@ -60,7 +60,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
 
   const link = (patch: Partial<SP>) => {
     const p = new URLSearchParams();
-    const merged = { q: sp.q, g: sp.g, future: sp.future, p: sp.p, ...patch };
+    const merged = { q: sp.q, g: sp.g, future: sp.future, p: sp.p, st: sp.st, ...patch };
     for (const [k, v] of Object.entries(merged)) if (v) p.set(k, v);
     return `/children${p.size ? '?' + p : ''}`;
   };
@@ -75,11 +75,48 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
     }),
     ...camps.map((x) => ({ key: `c-${x.activityId}`, color: x.color, label: x.shortLabel, priced: x, months: undefined as Charge[] | undefined, camp: x })),
   ];
-  const campCell = (x: Charge) => CELL[x.started || x.status !== 'unpaid' ? x.status : 'future'];
+  const campKey = (x: Charge) => (x.started || x.status !== 'unpaid' ? x.status : 'future');
+  const campCell = (x: Charge) => CELL[campKey(x)];
   // a month not started yet but already (partly) paid ahead shows its payment, not "עתידי"
-  const cellOf = (x: Charge) => CELL[x.started || hasPayment(x) ? x.status : 'future'];
+  const cellKey = (x: Charge) => (x.started || hasPayment(x) ? x.status : 'future');
+  const cellOf = (x: Charge) => CELL[cellKey(x)];
   // the month as its number ("11") — the full name is in the tooltip
   const shortMonth = (iso: string | null) => (iso ? String(Number(iso.slice(5, 7))) : '—');
+
+  // payment-status checkboxes (?st=paid,unpaid; nothing ticked = everyone): a child shows when any of the months/camps on
+  // screen has a ticked status — with a class or camp chosen, only that one's months count
+  const ticked: Set<string> | null = sp.st ? new Set(sp.st.split(',')) : null;
+  const relevant = (key: string, isCamp: boolean) =>
+    !sp.g ? true : sp.g === 'camps' ? isCamp : sp.g.startsWith('camp:') ? key === `c-${sp.g.slice(5)}` : key === `g-${sp.g}`;
+  const rowKeys = new Map(allRows.map((r) => [r.c.id, new Set<string>(subsOf(r).filter((x) => relevant(x.key, !!x.camp))
+    .flatMap((x) => (x.months ? x.months.map(cellKey) : x.camp ? [campKey(x.camp)] : [])))]));
+  const rows = ticked ? allRows.filter((r) => [...rowKeys.get(r.c.id)!].some((k) => ticked.has(k))) : allRows;
+  const statusCount = (k: string) => allRows.filter((r) => rowKeys.get(r.c.id)!.has(k)).length;
+  const toggle = (k: PayKey) => {
+    const next = new Set<string>(ticked ?? []);
+    if (next.has(k)) next.delete(k); else next.add(k);
+    const list = STATUSES.filter((x) => next.has(x));
+    return link({ st: list.length ? list.join(',') : undefined });
+  };
+  /** a month/camp whose status isn't ticked fades, so the matching ones stand out */
+  const dim = (k: string) => (ticked && !ticked.has(k) ? 0.3 : undefined);
+  const statusFilter = (compact: boolean) => (
+    <div role="group" aria-label="סינון לפי מצב תשלום" className="flex flex-wrap items-center gap-1.5">
+      {STATUSES.map((k) => {
+        const on = !!ticked?.has(k);
+        return (
+          <Link key={k} href={toggle(k)} scroll={false} role="checkbox" aria-checked={on} title={on ? `אבטל את הסינון "${CELL[k].t}"` : `אציג רק ילדים עם חודש ב"${CELL[k].t}"`}
+            className={`inline-flex items-center gap-1.5 rounded-full border no-underline text-ink ${compact ? 'min-h-8 px-2.5 text-[11px]' : 'min-h-9 px-3 text-xs'} ${on ? 'border-accent bg-accent-soft font-medium' : 'border-line-strong bg-white'}`}>
+            <span className="w-3.5 h-3.5 rounded-[4px] box-border flex items-center justify-center flex-none bg-white" style={on ? { background: CELL[k].bg } : { border: `2px solid ${CELL[k].bg}` }}>
+              {on && <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={CELL[k].fg} strokeWidth="3.5" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>}
+            </span>
+            {CELL[k].t} · {statusCount(k)}
+          </Link>
+        );
+      })}
+      {ticked && <Link href={link({ st: undefined })} scroll={false} className={`inline-flex items-center rounded-full no-underline text-accent-dark ${compact ? 'min-h-8 px-2 text-[11px]' : 'min-h-9 px-2.5 text-xs'}`}>ניקוי סינון</Link>}
+    </div>
+  );
 
   const priceNote = (ch: Charge | undefined) => {
     if (!ch) return null;
@@ -131,7 +168,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
 
       <div className="md:hidden flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted">
-          {(['paid', 'unpaid', 'partial', 'deposit'] as const).map((k) => <span key={k} className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: CELL[k].bg }} />{CELL[k].t}</span>)}
+          {statusFilter(true)}
           <Link href={link({ future: showFuture ? undefined : '1' })} className="ms-auto chip !text-xs border border-line-strong bg-white text-accent-dark no-underline min-h-8" title="אציג או אסתיר את החודשים שעוד לא התחילו">
             {showFuture ? 'הסתרת עתידיים' : 'חודשים עתידיים'}
           </Link>
@@ -168,13 +205,13 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
                             {s.months.map((x) => {
                               const st = cellOf(x);
                               const tip = `${monthName(x.month)} · ${st.t}`;
-                              return <span key={x.linkId} role="img" aria-label={tip} title={tip} className="min-w-[26px] h-[22px] px-1 box-border rounded-md text-[11px] tabular-nums flex items-center justify-center" style={{ background: st.bg, border: st.border, color: st.fg }}>{shortMonth(x.month)}</span>;
+                              return <span key={x.linkId} role="img" aria-label={tip} title={tip} className="min-w-[26px] h-[22px] px-1 box-border rounded-md text-[11px] tabular-nums flex items-center justify-center" style={{ background: st.bg, border: st.border, color: st.fg, opacity: dim(cellKey(x)) }}>{shortMonth(x.month)}</span>;
                             })}
                             {!s.months.length && <span className="text-muted text-xs">—</span>}
                           </span>
                         ) : s.camp ? (
                           <span className="flex flex-col items-end gap-0.5 flex-none">
-                            <span className="chip !text-[11px] !px-2 !py-0.5" style={{ background: campCell(s.camp).bg, border: campCell(s.camp).border, color: campCell(s.camp).fg }}>{campCell(s.camp).t}</span>
+                            <span className="chip !text-[11px] !px-2 !py-0.5" style={{ background: campCell(s.camp).bg, border: campCell(s.camp).border, color: campCell(s.camp).fg, opacity: dim(campKey(s.camp)) }}>{campCell(s.camp).t}</span>
                             {s.camp.status !== 'paid' && s.camp.paid > 0 && <span className="text-[11px] text-muted">שולם {fmtMoney(s.camp.paid)} מתוך {fmtMoney(s.camp.price)}</span>}
                           </span>
                         ) : null}
@@ -198,7 +235,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
 
       <div className="card !p-3 overflow-x-auto hidden md:block">
         <div className="flex flex-wrap items-center gap-3.5 px-2.5 pb-2 text-xs text-muted">
-          {(['paid', 'unpaid', 'partial', 'deposit'] as const).map((k) => <span key={k} className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-[3px]" style={{ background: CELL[k].bg }} />{CELL[k].t}</span>)}
+          {statusFilter(false)}
           {showFuture && <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-[3px] box-border" style={{ border: CELL.future.border }} />עתידי</span>}
           <Link href={link({ future: showFuture ? undefined : '1' })} className="ms-auto chip border border-line-strong bg-white text-accent-dark no-underline min-h-9" title="אציג או אסתיר את החודשים שעוד לא התחילו">
             {showFuture ? 'הסתרת חודשים עתידיים' : 'הצגת חודשים עתידיים'}
@@ -256,7 +293,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
                           {s.months.map((x) => {
                             const st = cellOf(x);
                             const tip = `${monthName(x.month)} · ${st.t}`;
-                            return <span key={x.linkId} role="img" aria-label={tip} title={tip} className="min-w-6 h-6 px-0.5 rounded-[5px] box-border flex items-center justify-center text-[11px] tabular-nums" style={{ background: st.bg, border: st.border, color: st.fg }}>{shortMonth(x.month)}</span>;
+                            return <span key={x.linkId} role="img" aria-label={tip} title={tip} className="min-w-6 h-6 px-0.5 rounded-[5px] box-border flex items-center justify-center text-[11px] tabular-nums" style={{ background: st.bg, border: st.border, color: st.fg, opacity: dim(cellKey(x)) }}>{shortMonth(x.month)}</span>;
                           })}
                           {!s.months.length && <span className="text-muted text-sm">—</span>}
                         </div>
@@ -267,7 +304,7 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
                           const st = CELL[k];
                           return (
                             <div className="flex items-center gap-2">
-                              <span className="chip" style={{ background: st.bg, border: st.border, color: st.fg }}>{st.t}</span>
+                              <span className="chip" style={{ background: st.bg, border: st.border, color: st.fg, opacity: dim(k) }}>{st.t}</span>
                               {k !== 'paid' && x.paid > 0 && <span className="text-xs text-muted">שולם {fmtMoney(x.paid)} מתוך {fmtMoney(x.price)}</span>}
                             </div>
                           );
@@ -286,6 +323,9 @@ export default async function ChildrenPage({ searchParams }: { searchParams: Pro
     </>
   );
 }
+
+const STATUSES = ['paid', 'unpaid', 'partial', 'deposit'] as const;
+type PayKey = (typeof STATUSES)[number];
 
 function FilterChip({ href, on, color, children }: { href: string; on: boolean; color: string; children: React.ReactNode }) {
   return (
