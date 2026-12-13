@@ -80,46 +80,90 @@ export function InvoiceBody({ res, onClose, onRetry }: { res: InvoiceResult | nu
 }
 
 function Whatsapp({ v, phone }: { v: InvoiceView; phone: string }) {
-  const href = v.url ? waLink(phone, receiptMessage(v.number, v.url, v.typeLabel)) : null;
-  if (!href) return <span className="text-sm text-muted">{v.url ? 'אין טלפון' : ''}</span>;
+  if (!v.url) return null;
+  const text = receiptMessage(v.number, v.url, v.typeLabel);
+  const href = waLink(phone, text);
+  const pill = 'inline-flex items-center gap-2 min-h-11 px-5 rounded-full border border-mrng-accent text-mrng-accent font-medium text-sm no-underline bg-transparent cursor-pointer hover:bg-mrng-soft';
   return (
-    <a href={href} target="_blank" rel="noopener" title={`אפתח את WhatsApp עם הודעה מוכנה ל${v.clientName}`}
-      className="inline-flex items-center gap-2 min-h-11 px-5 rounded-full border border-mrng-accent text-mrng-accent font-medium text-sm no-underline hover:bg-mrng-soft">
-      <WhatsAppIcon />שליחה בוואטסאפ
-    </a>
+    <span className="flex items-center gap-2">
+      <CopyText text={() => Promise.resolve(text)} className={pill} />
+      {href
+        ? <a href={href} target="_blank" rel="noopener" title={`אפתח את WhatsApp עם הודעה מוכנה ל${v.clientName}`} className={pill}><WhatsAppIcon />שליחה בוואטסאפ</a>
+        : <span className="text-sm text-muted">אין טלפון</span>}
+    </span>
   );
 }
 
 /**
- * Resends a receipt by WhatsApp from a list row: loads the document (loadInvoice also creates its short link when
- * there is none yet) and opens WhatsApp with Morning's message. No phone → the message is copied instead.
+ * Copies text that may still be loading. The clipboard write starts inside the click (ClipboardItem with a promise),
+ * so the browser allows it even when the text arrives from the server a moment later.
+ */
+function CopyText({ text, className, iconOnly, label = 'העתקה' }: { text: () => Promise<string>; className: string; iconOnly?: boolean; label?: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
+  const [error, setError] = useState('');
+  async function copy() {
+    setState('busy');
+    const p = text();
+    try {
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': p.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+      } else {
+        await navigator.clipboard.writeText(await p);
+      }
+      setState('done');
+      setTimeout(() => setState('idle'), 1800);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'שגיאה לא ידועה');
+      setState('error');
+    }
+  }
+  const title = state === 'error' ? `לא הצלחתי להעתיק: ${error}` : 'אעתיק את ההודעה עם הקישור לקבלה';
+  return (
+    <button type="button" onClick={copy} disabled={state === 'busy'} aria-label={iconOnly ? label : undefined} title={title} className={`${className} disabled:opacity-60`}>
+      {state === 'busy' ? <span className="spinner" /> : state === 'done' ? <CheckIcon /> : <CopyIcon />}
+      {!iconOnly && (state === 'done' ? 'הועתק' : state === 'error' ? 'לא הועתק' : label)}
+    </button>
+  );
+}
+
+function CopyIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
+}
+function CheckIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
+}
+
+/**
+ * A receipt row's actions: WhatsApp and copy. Both load the document first (loadInvoice also creates its short link
+ * when there is none yet); the result is kept, so the second click is instant.
  */
 export function ReceiptWaButton({ id, name }: { id: string | null | undefined; name: string }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'copied' | 'error'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'error'>('idle');
   const [error, setError] = useState('');
+  const cache = useRef<Promise<{ text: string; phone: string }> | null>(null);
   if (!id) return null;
+
+  function load() {
+    cache.current ??= loadInvoice(id!).then((res) => {
+      if (!res.ok) throw new Error(res.error);
+      if (!res.invoice.url) throw new Error('ל-Morning אין קישור להורדת המסמך');
+      return { text: receiptMessage(res.invoice.number, res.invoice.url, res.invoice.typeLabel), phone: res.phone };
+    });
+    cache.current.catch(() => { cache.current = null; }); // a failure is retried on the next click
+    return cache.current;
+  }
 
   async function send() {
     // open the tab inside the click, before the await, so the browser doesn't block it as a popup
     const tab = window.open('', '_blank');
     setState('busy');
     try {
-      const res = await loadInvoice(id!);
-      if (!res.ok) throw new Error(res.error);
-      const v = res.invoice;
-      if (!v.url) throw new Error('ל-Morning אין קישור להורדת המסמך');
-      const text = receiptMessage(v.number, v.url, v.typeLabel);
-      const href = waLink(res.phone, text);
-      if (href && tab) {
-        tab.location.href = href;
-        setState('idle');
-        return;
-      }
-      tab?.close();
-      if (href) throw new Error('הדפדפן חסם את פתיחת WhatsApp בחלון חדש');
-      await navigator.clipboard.writeText(text);
-      setState('copied');
-      setTimeout(() => setState('idle'), 4000);
+      const { text, phone } = await load();
+      const href = waLink(phone, text);
+      if (!href) throw new Error('אין טלפון ב-Morning — אפשר להעתיק את ההודעה');
+      if (!tab) throw new Error('הדפדפן חסם את פתיחת WhatsApp בחלון חדש');
+      tab.location.href = href;
+      setState('idle');
     } catch (e) {
       tab?.close();
       setError(e instanceof Error ? e.message : 'שגיאה לא ידועה');
@@ -127,15 +171,15 @@ export function ReceiptWaButton({ id, name }: { id: string | null | undefined; n
     }
   }
 
-  const label = state === 'copied' ? 'אין טלפון ב-Morning — ההודעה הועתקה' : state === 'error' ? `לא הצלחתי: ${error}` : `שליחת הקבלה שוב ל${name} בוואטסאפ`;
+  const btn = 'w-10 h-10 flex-none rounded-xl border-0 cursor-pointer flex items-center justify-center';
   return (
-    <span className="inline-flex items-center gap-2">
-      <button type="button" onClick={send} disabled={state === 'busy'} aria-label={label} title={label}
-        className="w-10 h-10 flex-none rounded-xl border-0 cursor-pointer bg-ok-soft text-wa flex items-center justify-center disabled:opacity-60">
+    <span className="inline-flex items-center gap-1.5">
+      <button type="button" onClick={send} disabled={state === 'busy'} aria-label={`שליחת הקבלה שוב ל${name} בוואטסאפ`}
+        title={state === 'error' ? `לא הצלחתי: ${error}` : `שליחת הקבלה שוב ל${name} בוואטסאפ`} className={`${btn} bg-ok-soft text-wa disabled:opacity-60`}>
         {state === 'busy' ? <span className="spinner" /> : <WhatsAppIcon size={18} />}
       </button>
-      {state === 'copied' && <span role="status" className="text-xs text-muted">הועתק · אין טלפון</span>}
-      {state === 'error' && <span role="alert" className="text-xs text-bad max-w-[180px]" title={error}>לא הצלחתי לשלוח</span>}
+      <CopyText text={() => load().then((r) => r.text)} iconOnly label={`העתקת ההודעה עם הקבלה של ${name}`} className={`${btn} bg-[#EEEFF3] text-ink`} />
+      {state === 'error' && <span role="alert" className="text-xs text-bad max-w-[160px]" title={error}>{error.startsWith('אין טלפון') ? 'אין טלפון' : 'לא הצלחתי'}</span>}
     </span>
   );
 }
