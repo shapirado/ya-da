@@ -4,7 +4,7 @@ import { activityLabel, childName, fmtMoney, maps } from '@/lib/billing';
 import { fmtDate, fmtDateTime } from '@/lib/dates';
 import { Method, MethodIcon, Notice, PageHeader } from '@/components/ui';
 import { PaymentScanner } from '@/components/PaymentScanner';
-import { InvoiceLink } from '@/components/InvoiceLink';
+import { InvoiceLink, ReceiptWaButton } from '@/components/InvoiceLink';
 import { fetchDocument, morningConfigured } from '@/lib/morning';
 
 type SP = { tab?: string };
@@ -40,13 +40,14 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     <span className="text-xs text-muted">{fmtDate(r.paid_at)}{r.morning_document_number ? <> · <InvoiceLink id={r.morning_document_id}>קבלה {r.morning_document_number}</InvoiceLink></> : ''}</span>
                   </span>
                   <b className="text-sm">{fmtMoney(r.amount)}</b>
+                  <ReceiptWaButton id={r.morning_document_id} name={(r.payer_id && payers.get(r.payer_id)) || r.raw_name || ''} />
                 </li>
               ))}
               {!recent.length && <li className="text-muted text-sm py-2">עוד לא הפקתי קבלות</li>}
             </ul>
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full min-w-[720px] border-collapse text-[15px]">
-                <thead><tr><th className="th">תאריך תשלום</th><th className="th">משלם/ת</th><th className="th">שם בצילום</th><th className="th">אמצעי</th><th className="th">סכום</th><th className="th">קבלה</th><th className="th">נקלט</th></tr></thead>
+                <thead><tr><th className="th">תאריך תשלום</th><th className="th">משלם/ת</th><th className="th">שם בצילום</th><th className="th">אמצעי</th><th className="th">סכום</th><th className="th">קבלה</th><th className="th">נקלט</th><th className="th"><span className="sr-only">שליחה בוואטסאפ</span></th></tr></thead>
                 <tbody>
                   {recent.map((r) => (
                     <tr key={r.id}>
@@ -57,9 +58,10 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                       <td className="td font-semibold">{fmtMoney(r.amount)}</td>
                       <td className="td"><InvoiceLink id={r.morning_document_id}>{r.morning_document_number || (r.morning_document_id ? 'פתיחה' : '')}</InvoiceLink></td>
                       <td className="td text-muted text-sm">{fmtDateTime(r.created_at)}</td>
+                      <td className="td py-1.5"><ReceiptWaButton id={r.morning_document_id} name={(r.payer_id && payers.get(r.payer_id)) || r.raw_name || ''} /></td>
                     </tr>
                   ))}
-                  {!recent.length && <tr><td className="td text-muted" colSpan={7}>עוד לא הפקתי קבלות</td></tr>}
+                  {!recent.length && <tr><td className="td text-muted" colSpan={8}>עוד לא הפקתי קבלות</td></tr>}
                 </tbody>
               </table>
             </div>

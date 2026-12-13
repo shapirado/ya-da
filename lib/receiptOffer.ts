@@ -4,11 +4,13 @@ import { db } from './supabase.ts';
 import { getMorningClient, type MorningClient } from './morning.ts';
 import { offerFor, type ReceiptOffer } from './messages.ts';
 import { P_PHONE } from './data.ts';
+import { receiptShortUrl } from './shortLink.ts';
 
 /** Never throws: the receipt is already issued, so a problem here must not look like a failed payment. */
-export async function receiptOffer(clientId: string, doc: { number: string | null; url: string | null }): Promise<ReceiptOffer | null> {
+export async function receiptOffer(clientId: string, doc: { id?: string | null; number: string | null; url: string | null }): Promise<ReceiptOffer | null> {
   try {
     if (!doc.url) return null;
+    doc = { ...doc, url: await receiptShortUrl(doc.id, doc.url) };
     let client: MorningClient | null = null;
     try {
       client = await getMorningClient(clientId);
@@ -35,5 +37,5 @@ export async function receiptOfferFor(documentId: string): Promise<ReceiptOffer 
     .eq('action', 'create_receipt').eq('ok', true).eq('document_id', documentId).limit(1).maybeSingle();
   if (error) console.log('[receipt offer] log row', documentId, error.message);
   if (!data?.payer_id) return null;
-  return receiptOffer(data.payer_id, { number: data.document_number, url: data.document_url });
+  return receiptOffer(data.payer_id, { id: documentId, number: data.document_number, url: data.document_url });
 }

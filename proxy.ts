@@ -1,7 +1,7 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 
-// Everything except the sign-in page (and its OAuth callback) needs a signed-in user.
-const isPublic = createRouteMatcher(['/sign-in(.*)']);
+// Everything except the sign-in page (and its OAuth callback) and the short receipt links (/r/<code>) needs a signed-in user.
+const isPublic = createRouteMatcher(['/sign-in(.*)', '/r/(.*)']);
 
 export default clerkMiddleware(
   async (auth, req) => {

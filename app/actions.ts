@@ -14,6 +14,7 @@ import type { Alias, PaymentLog, PaymentMethod } from '@/lib/types';
 import { payerPhone, type ReceiptOffer } from '@/lib/messages';
 import { toInvoiceView, type InvoiceView } from '@/lib/invoice';
 import { receiptOffer } from '@/lib/receiptOffer';
+import { receiptShortUrl } from '@/lib/shortLink';
 import { cleanReminderDay } from '@/lib/reminders';
 import { cleanContactName, normPhone, rankClients, treatmentQuantity, TREATMENT_ITEM_ID, TREATMENT_LINE, unitPriceFor, type TreatmentCandidate } from '@/lib/treatments';
 
@@ -60,6 +61,7 @@ export async function loadInvoice(id: string): Promise<InvoiceResult> {
   await requireAccess();
   try {
     const invoice = toInvoiceView(await getDocument(id));
+    if (invoice.url) invoice.url = await receiptShortUrl(invoice.id || id, invoice.url);
     let phone = invoice.clientPhone;
     if (invoice.clientId) {
       try { phone = payerPhone(await getMorningClient(invoice.clientId)); } catch (e) { console.log('[invoice] client', (e as Error).message); }

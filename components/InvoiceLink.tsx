@@ -90,6 +90,56 @@ function Whatsapp({ v, phone }: { v: InvoiceView; phone: string }) {
   );
 }
 
+/**
+ * Resends a receipt by WhatsApp from a list row: loads the document (loadInvoice also creates its short link when
+ * there is none yet) and opens WhatsApp with Morning's message. No phone → the message is copied instead.
+ */
+export function ReceiptWaButton({ id, name }: { id: string | null | undefined; name: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'copied' | 'error'>('idle');
+  const [error, setError] = useState('');
+  if (!id) return null;
+
+  async function send() {
+    // open the tab inside the click, before the await, so the browser doesn't block it as a popup
+    const tab = window.open('', '_blank');
+    setState('busy');
+    try {
+      const res = await loadInvoice(id!);
+      if (!res.ok) throw new Error(res.error);
+      const v = res.invoice;
+      if (!v.url) throw new Error('ל-Morning אין קישור להורדת המסמך');
+      const text = receiptMessage(v.number, v.url, v.typeLabel);
+      const href = waLink(res.phone, text);
+      if (href && tab) {
+        tab.location.href = href;
+        setState('idle');
+        return;
+      }
+      tab?.close();
+      if (href) throw new Error('הדפדפן חסם את פתיחת WhatsApp בחלון חדש');
+      await navigator.clipboard.writeText(text);
+      setState('copied');
+      setTimeout(() => setState('idle'), 4000);
+    } catch (e) {
+      tab?.close();
+      setError(e instanceof Error ? e.message : 'שגיאה לא ידועה');
+      setState('error');
+    }
+  }
+
+  const label = state === 'copied' ? 'אין טלפון ב-Morning — ההודעה הועתקה' : state === 'error' ? `לא הצלחתי: ${error}` : `שליחת הקבלה שוב ל${name} בוואטסאפ`;
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button type="button" onClick={send} disabled={state === 'busy'} aria-label={label} title={label}
+        className="w-10 h-10 flex-none rounded-xl border-0 cursor-pointer bg-ok-soft text-wa flex items-center justify-center disabled:opacity-60">
+        {state === 'busy' ? <span className="spinner" /> : <WhatsAppIcon size={18} />}
+      </button>
+      {state === 'copied' && <span role="status" className="text-xs text-muted">הועתק · אין טלפון</span>}
+      {state === 'error' && <span role="alert" className="text-xs text-bad max-w-[180px]" title={error}>לא הצלחתי לשלוח</span>}
+    </span>
+  );
+}
+
 function Invoice({ v }: { v: InvoiceView }) {
   return (
     <div className="flex flex-col gap-6 pt-5">
