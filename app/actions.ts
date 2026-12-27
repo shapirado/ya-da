@@ -784,6 +784,24 @@ function isNextMonth(c: Charge, today: string): boolean {
   return !!c.month && monthStart(c.month) === addMonths(monthStart(today), 1);
 }
 
+/** A Morning catalogue item added by hand to a receipt (scanner: what the leftover of a payment was for). */
+export type ExtraItem = { itemId: string; name: string; price: number; quantity: number };
+
+export type ItemSearchResult = { ok: true; items: MorningItemHit[] } | { ok: false; error: string };
+
+/** Scanner: Morning catalogue items by name, for the leftover of a payment. */
+export async function searchItems(query: string): Promise<ItemSearchResult> {
+  await requireAccess();
+  try {
+    if (!morningConfigured()) return { ok: false, error: 'מפתחות Morning לא מוגדרים' };
+    const q = query.trim();
+    if (!q) return { ok: true, items: [] };
+    return { ok: true, items: await searchMorningItems(q) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
 export type DepositItemsResult = { ok: true; query: string; items: MorningItemHit[] } | { ok: false; error: string };
 
 /**
@@ -1261,6 +1279,8 @@ export type CommitInput = {
    * click, set as payer 2 of those of payer 1's children who have none, and the receipt is issued to them.
    */
   secondParent?: { name: string; phone: string; email: string } | null;
+  /** Morning items picked by hand for (part of) the leftover; what's still left goes on as "זיכוי לחודשים הבאים" */
+  extraItems?: ExtraItem[];
 };
 
 /** offer: the receipt's customer has no email in Morning → a WhatsApp message to send */
@@ -1270,9 +1290,11 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
   await requireAccess();
   try {
     const allocs = input.allocations.filter((a) => a.amount > 0);
-    if (!allocs.length) return { ok: false, error: 'לא בחרת אף חיוב' };
+    const items = (input.extraItems || []).filter((i) => i.itemId && i.quantity > 0 && i.price > 0);
+    if (!allocs.length && !items.length) return { ok: false, error: 'לא בחרת אף חיוב או פריט' };
     const sum = round2(allocs.reduce((t, a) => t + a.amount, 0));
-    if (sum > input.amount + 0.005) return { ok: false, error: `שייכת ₪${sum} — יותר מסכום התשלום (₪${input.amount})` };
+    const itemsTotal = round2(items.reduce((t, i) => t + i.price * i.quantity, 0));
+    if (sum + itemsTotal > input.amount + 0.005) return { ok: false, error: `שייכת ₪${round2(sum + itemsTotal)} — יותר מסכום התשלום (₪${input.amount})` };
 
     const model = await loadModel();
     const charges = new Map(openCharges(model, input.payerId).map((c) => [c.linkId, c]));
@@ -1318,7 +1340,7 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
       if (!ins.error) model.payers.push({ morning_customer_id: receiptClient, name, phone: sp.phone || null, email: sp.email || null });
     }
 
-    const extra = round2(input.amount - sum);
+    const extra = round2(input.amount - sum - itemsTotal);
     const doc = await createReceipt({
       clientId: receiptClient,
       date: input.date || todayISO(),
@@ -1326,6 +1348,7 @@ export async function commitPayment(input: CommitInput): Promise<CommitResult> {
       amount: input.amount,
       lines: [
         ...lines.map((l) => ({ description: l.description, price: l.a.amount, itemId: l.itemId })),
+        ...items.map((i) => ({ description: i.name, price: i.price, quantity: i.quantity, itemId: i.itemId })),
         ...(extra > 0 ? [{ description: 'זיכוי לחודשים הבאים', price: extra }] : []),
       ],
       remarks: input.note || undefined,

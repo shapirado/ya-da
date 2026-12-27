@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { commitPayment, createCustomerFromScan, createReceiptForNewCustomer, enrollFromScan, findDepositItems, payerCharges, scanScreenshot, searchMorning, type CampPayKind, type DepositItem, type EnrollOptions, type PayerOption, type ScanCtx, type ScanItem, type ScanSuggest } from '@/app/actions';
+import { commitPayment, createCustomerFromScan, createReceiptForNewCustomer, enrollFromScan, findDepositItems, payerCharges, scanScreenshot, searchItems, searchMorning, type ExtraItem, type CampPayKind, type DepositItem, type EnrollOptions, type PayerOption, type ScanCtx, type ScanItem, type ScanSuggest } from '@/app/actions';
 import type { MorningClientHit, MorningItemHit } from '@/lib/morning';
 import type { PaymentMethod } from '@/lib/types';
 import type { ReceiptOffer } from '@/lib/messages';
@@ -190,6 +190,102 @@ function DepositChoice({ activityId, value, onChange, lockKind }: { activityId: 
           )}
         </>
       )}
+    </div>
+  );
+}
+
+// a Morning item added by hand to the receipt; price and quantity stay text while being typed
+type Extra = { itemId: string; name: string; price: string; quantity: string };
+const extraTotal = (xs: Extra[]) => xs.reduce((t, x) => t + (Number(x.price) || 0) * (Number(x.quantity) || 0), 0);
+const extraValid = (x: Extra) => Number(x.price) > 0 && Number.isInteger(Number(x.quantity)) && Number(x.quantity) > 0;
+
+/**
+ * The leftover of a payment (amount above the charges ticked): by default it goes on the receipt as
+ * "זיכוי לחודשים הבאים"; here Morning items can be picked for it instead (a search drop-down, then quantity and price).
+ */
+function LeftoverItems({ leftover, extras, onChange }: { leftover: number; extras: Extra[]; onChange: (xs: Extra[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<MorningItemHit[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const seq = useRef(0);
+
+  // search as she types (debounced); only the latest answer counts
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) { setHits(null); setErr(''); return; }
+    const n = ++seq.current;
+    const t = setTimeout(async () => {
+      setBusy(true);
+      const res = await searchItems(q).catch(() => ({ ok: false as const, error: 'החיבור נכשל' }));
+      if (n !== seq.current) return;
+      setBusy(false);
+      if (!res.ok) { setErr(res.error); setHits(null); return; }
+      setErr('');
+      setHits(res.items);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  function add(h: MorningItemHit) {
+    const left = leftover - extraTotal(extras);
+    onChange([...extras, { itemId: h.id, name: h.name, price: String(h.price ?? (left > 0 ? Math.round(left * 100) / 100 : '')), quantity: '1' }]);
+    setQuery('');
+    setHits(null);
+    setOpen(false);
+  }
+  const set = (i: number, patch: Partial<Extra>) => onChange(extras.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const rest = Math.round((leftover - extraTotal(extras)) * 100) / 100;
+
+  return (
+    <div className="flex flex-col gap-2 p-3 rounded-[14px] border border-line bg-[#FBFBFC] text-sm">
+      {extras.map((x, i) => (
+        <div key={i} className="flex items-center gap-2 flex-wrap">
+          <span className="flex-1 min-w-[140px] font-medium">{x.name}</span>
+          <label className="flex items-center gap-1 text-[13px] text-muted">כמות
+            <input value={x.quantity} onChange={(e) => set(i, { quantity: e.target.value })} inputMode="numeric" aria-label={`כמות של ${x.name}`}
+              className={`w-12 min-h-10 px-2 rounded-lg border text-[15px] text-center ${Number.isInteger(Number(x.quantity)) && Number(x.quantity) > 0 ? 'border-line-strong' : 'border-bad'}`} />
+          </label>
+          <label className="flex items-center gap-1 text-[13px] text-muted">× ₪
+            <input value={x.price} onChange={(e) => set(i, { price: e.target.value })} inputMode="decimal" aria-label={`מחיר ליחידה של ${x.name}`}
+              className={`w-16 min-h-10 px-2 rounded-lg border text-[15px] ${Number(x.price) > 0 ? 'border-line-strong' : 'border-bad'}`} />
+          </label>
+          <b className="w-16 text-left">{money((Number(x.price) || 0) * (Number(x.quantity) || 0))}</b>
+          <button type="button" onClick={() => onChange(extras.filter((_, j) => j !== i))} aria-label={`הסרת ${x.name}`} title="אסיר את הפריט מהקבלה"
+            className="w-10 h-10 flex-none rounded-lg border border-line bg-white cursor-pointer flex items-center justify-center text-muted">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+      ))}
+      {open ? (
+        <div className="relative">
+          <input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="חיפוש פריט ב-Morning, למשל ״שיאצו״"
+            role="combobox" aria-expanded={!!hits} aria-controls="extra-items" aria-label="חיפוש פריט ב-Morning"
+            onKeyDown={(e) => { if (e.key === 'Escape') { setOpen(false); setQuery(''); } if (e.key === 'Enter') { e.preventDefault(); if (hits?.length === 1) add(hits[0]); } }}
+            className="input w-full" />
+          {busy && <span className="spinner absolute left-3 top-1/2 -translate-y-1/2" aria-hidden />}
+          {(hits || err) && (
+            <ul id="extra-items" role="listbox" className="absolute z-20 inset-x-0 top-full mt-1 list-none m-0 p-1 max-h-64 overflow-y-auto rounded-xl border border-line bg-white shadow-[0_8px_24px_rgba(23,22,28,0.12)]">
+              {err && <li className="px-3 py-2 text-bad">החיפוש נכשל: {err}</li>}
+              {hits?.map((h) => (
+                <li key={h.id} role="option" aria-selected={false}>
+                  <button type="button" onClick={() => add(h)} className="w-full text-right min-h-11 px-3 rounded-lg border-0 bg-transparent cursor-pointer flex justify-between items-center gap-2 hover:bg-page">
+                    <span>{h.name}</span>{h.price != null && <span className="text-muted">{money(h.price)}</span>}
+                  </button>
+                </li>
+              ))}
+              {hits && !hits.length && <li className="px-3 py-2 text-muted">לא מצאתי פריט כזה ב-Morning</li>}
+            </ul>
+          )}
+        </div>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)} className="self-start min-h-10 px-3 rounded-lg border border-dashed border-line-strong bg-white cursor-pointer text-accent-dark" title="אבחר פריט מ-Morning במקום זיכוי לחודשים הבאים">
+          + {extras.length ? 'פריט נוסף' : 'עבור מה היתרה? הוספת פריט מ-Morning'}
+        </button>
+      )}
+      {rest > 0.005 && <p className="m-0 text-xs text-warn">{extras.length ? 'מה שנשאר' : 'היתרה'} ({money(rest)}) תירשם בקבלה כזיכוי לחודשים הבאים</p>}
+      {rest < -0.005 && <p role="alert" className="m-0 text-xs text-bad">הפריטים עוברים את היתרה ב-{money(-rest)}</p>}
     </div>
   );
 }
@@ -404,11 +500,14 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
   const alerts = mode === 'existing' && option ? option.alerts : item.alerts;
   const newDepOn = !!camp && amt > 0 && amt < camp.price - 0.005;
   const assigned = Object.values(alloc).reduce((t, v) => t + (Number(v) || 0), 0);
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const itemsTotal = extraTotal(extras);
 
   async function choosePayer(id: string) {
     const cand = item.candidates.find((c) => c.payerId === id);
     setNotDup(false);
     fresh();
+    setExtras([]);
     if (cand) { setOption(cand); setAlloc(Object.fromEntries(cand.suggested.map((a) => [a.linkId, String(a.amount)]))); return; }
     if (!id) { setOption(null); setAlloc({}); return; }
     setState('loading');
@@ -491,6 +590,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
         ? await commitPayment({
             payerId: option.payerId, rawName, amount: amt, date, method, note, reference: ex.reference || '',
             secondParent: spActive ? { name: sp.name, phone: sp.phone, email: sp.email } : null,
+            extraItems: extras.map((x): ExtraItem => ({ itemId: x.itemId, name: x.name, price: Number(x.price), quantity: Number(x.quantity) })),
             allocations: Object.entries(alloc).map(([linkId, v]) => {
               const c = option.charges.find((x) => x.linkId === Number(linkId));
               const d = c && depOn(c, v) ? depOf(c.linkId) : null;
@@ -540,7 +640,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
         <button type="button" className="btn-primary min-h-[52px]"
           disabled={state === 'saving' || (alerts.length > 0 && !notDup) || (mode === 'new'
             ? created ? !amt || (newDepOn && newDep.kind === 'deposit' && !newDep.item) : !payerName.trim() || !ncFirst.trim() || !activity
-            : !amt || !option || !assigned || assigned > amt + 0.005
+            : !amt || !option || (!assigned && !extras.length) || assigned + itemsTotal > amt + 0.005 || !extras.every(extraValid)
               || option.charges.some((c) => depOn(c, alloc[c.linkId]) && depOf(c.linkId).kind === 'deposit' && !depOf(c.linkId).item))}
           onClick={submit}
           title={mode !== 'new' ? 'אפיק קבלה ב-Morning ואסמן את החיובים כשולמו'
@@ -760,7 +860,7 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
             {!option.charges.length && <p className="m-0 text-sm text-muted">אין למשלם/ת הזה/ו חיובים פתוחים</p>}
             {splitNote && <p role="status" className="m-0 text-[13px] text-accent-dark">{splitNote}</p>}
             <div className="flex justify-between text-sm px-0.5"><span className="text-muted">שויך</span><b className={assigned > amt + 0.005 ? 'text-bad' : ''}>{money(assigned)} מתוך {money(amt)}</b></div>
-            {assigned < amt - 0.005 && assigned > 0 && <p className="m-0 text-xs text-warn">היתרה ({money(amt - assigned)}) תירשם בקבלה כזיכוי לחודשים הבאים</p>}
+            {amt > 0 && (assigned < amt - 0.005 || extras.length > 0) && <LeftoverItems leftover={Math.round((amt - assigned) * 100) / 100} extras={extras} onChange={setExtras} />}
           </div>
         )}
         {option && <FocusPanel key={`enroll-${option.payerId}-${option.focus.linkId ?? 'none'}-${option.focus.activity}-${option.focus.childName}`} part="enroll" option={option} enroll={enroll} onEnrolled={afterEnroll} onPick={pickChild} />}
@@ -798,6 +898,16 @@ function PaymentCard({ item, preview, debug, allPayers, enroll, labels }: { item
           ) : option?.charges.filter((c) => alloc[c.linkId] != null).map((c) => (
             <div key={c.linkId} className="flex justify-between gap-2 py-1.5 border-b border-[#EEEFF3]"><span>{depOn(c, alloc[c.linkId]) && depOf(c.linkId).kind === 'deposit' ? depOf(c.linkId).item?.name || `${c.label} - מקדמה` : c.label} · {c.childFirst}</span><b>{money(Number(alloc[c.linkId]) || 0)}</b></div>
           ))}
+          {/* the same lines commitPayment sends: picked Morning items, then whatever is left as a credit */}
+          {mode !== 'new' && option && extras.map((x, i) => (
+            <div key={`x${i}`} className="flex justify-between gap-2 py-1.5 border-b border-[#EEEFF3]"><span>{x.name}{Number(x.quantity) > 1 ? ` × ${x.quantity}` : ''}</span><b>{money((Number(x.price) || 0) * (Number(x.quantity) || 0))}</b></div>
+          ))}
+          {mode !== 'new' && option && amt - assigned - itemsTotal > 0.005 && (
+            <div className="flex justify-between gap-2 py-1.5 border-b border-[#EEEFF3]"><span>זיכוי לחודשים הבאים</span><b>{money(Math.round((amt - assigned - itemsTotal) * 100) / 100)}</b></div>
+          )}
+          {mode !== 'new' && option && assigned + itemsTotal > amt + 0.005 && (
+            <p role="alert" className="m-0 text-xs text-bad">השורות עוברות את סכום התשלום ב-{money(Math.round((assigned + itemsTotal - amt) * 100) / 100)}</p>
+          )}
           <div className="flex justify-between text-base font-bold"><span>סה״כ</span><span>{money(amt)}</span></div>
           <div className="flex justify-between items-center text-muted"><span>אמצעי תשלום</span><span className="inline-flex items-center gap-1.5"><MethodIcon method={method} size={18} />{METHOD_LABEL[method]} · {ddmmyyyy(date)}</span></div>
         </div>
